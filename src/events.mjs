@@ -1,0 +1,126 @@
+import { createHash } from 'node:crypto';
+
+export function healthCard() {
+  return {
+    schema: '2.0',
+    header: { title: { tag: 'plain_text', content: '达尔肤科传 · 连接测试' }, template: 'turquoise' },
+    body: { elements: [
+      { tag: 'markdown', content: '**消息收发正常**\n点击按钮检查卡片回调。私聊发送产品问题可调用 Pi，发送 /new 开始新对话。' },
+      { tag: 'button', text: { tag: 'plain_text', content: '验证卡片回调' }, type: 'primary',
+        behaviors: [{ type: 'callback', value: { action: 'dw_ping' } }] }
+    ] }
+  };
+}
+
+export async function retryReply(reply,request,wait=ms=>new Promise(r=>setTimeout(r,ms))){
+  for(let i=0;;i++){
+    try{
+      const result=await reply(request);
+      if(i>=2 || ![99991400,230020].includes(result?.code))return result;
+    }catch(e){
+      if(i>=2 || !(e.response?.status===429 || e.response?.status>=500 ||
+         ['ETIMEDOUT','ECONNRESET','EAI_AGAIN','ECONNABORTED'].includes(e.code)))throw e;
+    }
+    await wait(1000*2**i);
+  }
+}
+const menuText={
+  dw_topics:'想做哪个产品或功效？告诉我产品、受众或渠道就能开始。比如「给抛光水想三个适合小红书的实拍方向」。也可以说「看看灵感库」。',
+  dw_research:'直接告诉我想查什么。比如「查一下近五年杏仁酸与粉刺的人体研究」或「搜一下 IFSCC 2026 的公开资料」。联网搜索请只提供公开关键词。',
+  dw_demo:'已有方向可以直接说「就第二个，做个预演」。也可以直接描述画面，比如「做一个可以拖动的水滴铺展过程」。我会根据画面选择静态图或交互演示。'
+};
+export function handlers({ menuReply,appId,reply, report, respond, progressFor,deliverImage,video,gloss,schedule,routeGroup,supplement }) {
+  const seen = new Map();
+  return {
+    'im.message.receive_v1': async ({ message: m, sender, tenant_key, app_id }) => {
+      const group=m?.chat_type==='group';
+      if (sender?.sender_type !== 'user' || !m?.message_id ||
+          (group?(!routeGroup || !m.mentions?.length):m.chat_type!=='p2p')) return;
+      const unsupported=m.message_type!=='text';
+      if(unsupported && !schedule) return;
+      let text;
+      try { text = unsupported?'[非文本消息]':JSON.parse(m.content)?.text; } catch { return; }
+      if (typeof text !== 'string' || !text.trim()) return;
+      text = text.trim();
+      const ping=!group && /^(\/ping|接入测试|连接测试)$/i.test(text);
+      const openId=sender.sender_id?.open_id;
+      if (!ping && (!respond || !openId)) return;
+      const now = Date.now();
+      if (m.create_time && now - Number(m.create_time) > 600_000) return;
+      for (const [id, expiry] of seen) if (expiry <= now) seen.delete(id);
+      if (seen.has(m.message_id)) return;
+      seen.set(m.message_id, now + 600_000);
+      if(!group) report(ping ? 'test_received' : 'question_received');
+      // Acknowledge the inbound event promptly. Feishu also deduplicates via uuid.
+      void Promise.resolve().then(async () => {
+        const meta={tenant:tenant_key,senderTenant:sender.tenant_key,appId:app_id};
+        let route,earlyCard;
+        const send=async(kind,msg_type,content)=>{
+          const result=await retryReply(reply,{
+            path:{message_id:m.message_id},
+            data:{msg_type,content:JSON.stringify(content),...(group && m.thread_id?{reply_in_thread:true}:{}),
+              uuid:createHash('sha256').update(kind+':'+m.message_id).digest('hex').slice(0,32)}
+          });
+          if(group && result?.code===0 && result.data?.message_id){
+            if(route) route.bind?.(result.data.message_id);
+            else earlyCard=result.data.message_id;
+          }
+          return result;
+        };
+        const progress=ping ? undefined : progressFor?.(card=>send('stream','interactive',card));
+        if(group){
+          route=await routeGroup(m,openId,meta,progress);
+          if(!route) return;
+          if(earlyCard) route.bind?.(earlyCard);
+          if(route.key){meta.topic=route.key;text=route.text;}
+        }
+        const sendImage=deliverImage?buffer=>deliverImage(buffer,send):undefined;
+        async function finish(content){
+          if(progress && await progress.finish(content.text)){
+            report('answer_replied');
+            return;
+          }
+          if (!ping && !content.text) return;
+          const result=await send(ping?'ping':'answer',ping?'interactive':'text',content);
+          if (result?.code !== 0) throw new Error('reply');
+          report(ping?'test_replied':'answer_replied');
+        }
+        if(ping) return finish(healthCard());
+        if(route?.notice) return finish({text:route.notice});
+        if(supplement && /^\/补充(?:\s|$)/.test(text))return finish({text:await supplement(openId,text.slice(3).trim(),meta)});
+        if(unsupported){
+          let item;
+          try{item=JSON.parse(m.content);}catch{return;}
+          if(!group && video && typeof item?.file_key==='string' && (m.message_type==='media' ||
+            (m.message_type==='file' && /\.(mp4|mov|webm)$/i.test(item.file_name)))){
+            text='拆解这条视频的关键画面与可借鉴的拍法';
+            meta.video=()=>video(m.message_id,item.file_key);
+          }else return finish({text:'请发送文字，或私聊上传 MP4、MOV、WebM 视频（100 MB、10 分钟以内）。'});
+        }
+        if(gloss)meta.gloss=scene=>gloss(send,scene);
+        const run=async()=>finish({text:await respond(openId,text,progress,sendImage,meta)});
+        return schedule?schedule(meta.topic||openId,text,progress,run,msg=>finish({text:msg})):run();
+      }).catch(() => {
+        seen.delete(m.message_id);
+        report('reply_failed');
+      });
+    },
+    'application.bot.menu_v6': async event=>{
+      const id=event.operator?.operator_id?.open_id,key=event.event_key;
+      if(!menuReply||!Object.hasOwn(menuText,key)||!/^ou_[\w-]+$/.test(id||'')||
+         (event.app_id&&event.app_id!==appId)||!event.event_id)return;
+      const uuid=createHash('sha256').update('menu:'+event.event_id).digest('hex').slice(0,32);
+      try{
+        const result=await retryReply(menuReply,{params:{receive_id_type:'open_id'},data:{
+          receive_id:id,msg_type:'text',uuid,content:JSON.stringify({text:menuText[key]})
+        }});
+        report(result?.code===0?'menu_replied':'menu_failed');
+      }catch{report('menu_failed');}
+    },
+    'card.action.trigger': async ({ action }) => {
+      if (action?.value?.action !== 'dw_ping') return;
+      report('callback_verified');
+      return { toast: { type: 'success', content: '飞书卡片回调正常' } };
+    }
+  };
+}

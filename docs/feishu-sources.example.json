@@ -1,0 +1,67 @@
+{
+  "root": {
+    "url": "https://example.feishu.cn/docx/ExampleRoot"
+  },
+  "sources": [
+    {
+      "id": "brand",
+      "title": "示例 brand",
+      "url": "https://example.feishu.cn/wiki/Examplebrand",
+      "redirect": "https://example.feishu.cn/docx/Examplebrand"
+    },
+    {
+      "id": "whitepaper",
+      "title": "示例 whitepaper",
+      "url": "https://example.feishu.cn/wiki/Examplewhitepaper",
+      "redirect": "https://example.feishu.cn/docx/Examplewhitepaper"
+    },
+    {
+      "id": "methods",
+      "title": "示例 methods",
+      "url": "https://example.feishu.cn/wiki/Examplemethods",
+      "redirect": "https://example.feishu.cn/docx/Examplemethods"
+    },
+    {
+      "id": "portfolio",
+      "title": "示例 portfolio",
+      "url": "https://example.feishu.cn/wiki/Exampleportfolio",
+      "redirect": "https://example.feishu.cn/docx/Exampleportfolio"
+    },
+    {
+      "id": "gel",
+      "title": "示例 gel",
+      "url": "https://example.feishu.cn/wiki/Examplegel",
+      "redirect": "https://example.feishu.cn/docx/Examplegel"
+    },
+    {
+      "id": "otc",
+      "title": "示例 otc",
+      "url": "https://example.feishu.cn/wiki/Exampleotc",
+      "redirect": "https://example.feishu.cn/docx/Exampleotc"
+    },
+    {
+      "id": "bu",
+      "title": "示例 bu",
+      "url": "https://example.feishu.cn/wiki/Examplebu",
+      "redirect": "https://example.feishu.cn/docx/Examplebu"
+    },
+    {
+      "id": "ideas",
+      "title": "示例 ideas",
+      "url": "https://example.feishu.cn/wiki/Exampleideas",
+      "redirect": "https://example.feishu.cn/docx/Exampleideas"
+    },
+    {
+      "id": "toner",
+      "title": "示例 toner",
+      "url": "https://example.feishu.cn/wiki/Exampletoner",
+      "redirect": "https://example.feishu.cn/docx/Exampletoner"
+    },
+    {
+      "id": "pdrn",
+      "title": "示例 pdrn",
+      "url": "https://example.feishu.cn/wiki/Examplepdrn",
+      "redirect": "https://example.feishu.cn/docx/Examplepdrn"
+    }
+  ]
+}

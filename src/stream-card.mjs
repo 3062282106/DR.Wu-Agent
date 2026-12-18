@@ -1,0 +1,149 @@
+import { randomUUID } from 'node:crypto';
+
+// Adapted from Finjix/lark-agent src/feishu/cards.ts and delivery.ts.
+// Keep the clock outside the answer. Preserve completed public steps, never tool arguments.
+const markdown=content=>({tag:'markdown',content});
+const oneLine=(text,max)=>[...text.replace(/\s+/g,' ').trim()].slice(0,max).join('');
+function safe(text){
+  return text.replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/!\[/g,'！[').replace(/\]\(/g,']（');
+}
+export function display(text){
+  return safe(text).replace(/\n\n(本轮读取的飞书资料|本轮查阅的 PubMed 文献)\n/g,'\n\n**$1**\n')
+    .replace(/^\[(\d+)\] ([^\n]+)\n(https:\/\/[a-zA-Z0-9-]+\.feishu\.cn\/(?:docx|wiki)\/[A-Za-z0-9]+)$/gm,
+      (_,n,title,url)=>'['+n+'. '+title.replace(/[[\]]/g,'')+']('+url+')')
+    .replace(/^\[P(\d+)\] ([^\n]+)\n(https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/\d+\/)$/gm,
+      (_,n,title,url)=>'[P'+n+'. '+title.replace(/[[\]]/g,'')+']('+url+')');
+}
+export function cardJson({steps=[],text='',phase='',seconds=0,live=true,streaming=live,failed=false}){
+  const title='达尔肤思考中 - '+seconds+'s';
+  const elements=steps.map(step=>{
+    const content=safe(step);
+    if(content.length<=600) return markdown(content);
+    return {tag:'collapsible_panel',expanded:false,header:{title:{tag:'plain_text',content:'💬 '+oneLine(step,40)}},
+      elements:[markdown(content)]};
+  });
+  if(!text && live) elements.push(markdown(safe(phase||'已收到问题')));
+  if(text) elements.push(markdown(live?safe(text):display(text)));
+  const size=()=>Buffer.byteLength(JSON.stringify(elements));
+  for(const el of elements){
+    if(size()<=26000) break;
+    if(el.tag==='collapsible_panel') el.elements=[markdown('（内容已省略）')];
+  }
+  let omitted=0;
+  while(size()>26000 && elements.length>1){elements.shift();omitted++;}
+  if(omitted) elements.unshift(markdown('（已省略前面 '+omitted+' 步）'));
+  return {schema:'2.0',config:{update_multi:true,streaming_mode:streaming,
+      summary:{content:live?title:failed?'本次回答未完成':oneLine(text,80)}},
+    ...(live?{header:{title:{tag:'plain_text',content:title},template:'green'}}:{}),
+    body:{elements}};
+}
+
+function checked(result){
+  if(result?.code!==0) throw new Error('card_api');
+  return result.data;
+}
+
+export function createProgress({api,send,patch,report,interval=1000}){
+  let cardId,messageId,seq=0,opening,writing,timer,clock,startedAt;
+  let phase='已收到问题',text='',last='',lastWrite=0,steps=[];
+  let closed=false,failed=false,firstSent=false,firstText=false;
+  const next=()=>({sequence:++seq,uuid:randomUUID()});
+  const path=()=>({card_id:cardId});
+  const spec=(live,streaming=live && !!cardId)=>cardJson({steps,text,phase,live,streaming,failed,
+    seconds:Math.max(0,Math.floor((Date.now()-startedAt)/1000))});
+  async function raw(card){
+    const data=JSON.stringify(card);
+    if(!cardId) checked(await patch({path:{message_id:messageId},data:{content:data}}));
+    else checked(await api.card.update({path:path(),data:{...next(),card:{type:'card_json',data}}}));
+    last=data;
+  }
+  async function open(){
+    try{
+      last=JSON.stringify(spec(true,true));
+      const data=checked(await api.card.create({data:{type:'card_json',data:last}}));
+      if(!data?.card_id) throw new Error('missing_card');
+      cardId=data.card_id;
+    }catch{report('card_create_failed');}
+    try{
+      const data=checked(await send(cardId?{type:'card',data:{card_id:cardId}}:spec(true,false)));
+      messageId=data?.message_id;
+      if(!messageId) throw new Error('missing_message');
+      report('progress_sent');
+      pump();
+    }catch{report('progress_send_failed');}
+  }
+  function pump(){
+    if(!messageId || closed || writing || timer) return;
+    const snapshot=spec(true),data=JSON.stringify(snapshot);
+    if(data===last) return;
+    const delay=lastWrite+interval-Date.now();
+    if(delay>0){
+      timer=setTimeout(()=>{timer=undefined;pump();},delay);
+      return;
+    }
+    const isText=!!text;
+    lastWrite=Date.now();
+    writing=raw(snapshot).then(()=>{
+      if(isText && !firstSent){firstSent=true;report('first_text_sent');}
+    }).catch(()=>{
+      report('progress_update_failed');
+      last=data;
+    }).finally(()=>{writing=undefined;pump();});
+  }
+  async function shut(){
+    checked(await api.card.settings({path:path(),data:{...next(),settings:JSON.stringify({
+      config:{streaming_mode:false,summary:spec(false).config.summary}})}}));
+  }
+  return {
+    begin(){
+      if(opening) return;
+      startedAt=Date.now();
+      clock=setInterval(pump,1000);
+      clock.unref();
+      opening=open();
+    },
+    stage(label){
+      if(closed || failed) return;
+      if(text){steps.push(text);text='';}
+      phase=label;
+      pump();
+    },
+    text(value){
+      if(closed || failed || !value) return;
+      if(!firstText){report('pi_first_text');firstText=true;}
+      text=value;
+      pump();
+    },
+    fail(){failed=true;},
+    async finish(answer){
+      if(!opening) return false;
+      closed=true;
+      clearInterval(clock);
+      clearTimeout(timer);
+      await opening;
+      await writing;
+      if(!messageId) return false;
+      if(!answer || failed) steps=[];
+      text=answer||'本次回答已停止，请检查飞书授权后重试。';
+      if(!answer) failed=true;
+      try{
+        if(cardId){await raw(spec(false,true));await shut();}
+        await raw(spec(false,false));
+        report('progress_finished');
+        return true;
+      }catch{
+        report('progress_finish_failed');
+        try{
+          await raw(spec(false,false));
+          report('progress_recovered');
+          return true;
+        }catch{
+          try{if(cardId)await shut();}catch{}
+          report('progress_fallback');
+          return false;
+        }
+      }
+    }
+  };
+}

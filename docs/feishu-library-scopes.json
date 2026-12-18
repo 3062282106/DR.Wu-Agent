@@ -1,0 +1,16 @@
+{
+  "scopes": {
+    "user": [
+      "base:app:create",
+      "base:table:create",
+      "base:table:update",
+      "base:field:create",
+      "base:field:update",
+      "base:view:write_only",
+      "docx:document:create",
+      "docx:document:write_only",
+      "docs:document.media:upload",
+      "docs:document:import"
+    ]
+  }
+}

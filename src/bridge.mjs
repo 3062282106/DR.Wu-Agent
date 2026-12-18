@@ -1,0 +1,180 @@
+import {origin} from './config.mjs';
+import { execFile } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { mkdirSync } from 'node:fs';
+
+const globals = join(dirname(process.execPath), 'node_modules');
+const lark = join(globals, '@larksuite','cli','bin','lark-cli.exe');
+
+export const home = join(process.env.LOCALAPPDATA || '.', 'DWScienceBot');
+export const provider = process.env.DW_PI_PROVIDER || 'openai-codex';
+export const model = process.env.DW_PI_MODEL || 'gpt-6.3-astra';
+export const thinking = 'medium';
+export const profile = 'dw-science';
+
+const tokenRe=/^[a-zA-Z0-9]+$/;
+const tableRe=/^tbl[a-zA-Z0-9]+$/i;
+const recordRe=/^rec[a-zA-Z0-9]+$/i;
+
+async function cli(args,signal,body=''){
+  const cwd=join(home,'run');
+  mkdirSync(cwd,{recursive:true});
+  return new Promise((resolve,reject)=>{
+    const child=execFile(lark,['--profile',profile,...args],{
+      cwd, encoding:'utf8', windowsHide:true, timeout:20000, signal, maxBuffer:12*1024*1024
+    },(err,out,stderr)=>{
+      if(!err){
+        try{return resolve(JSON.parse(out));}catch{return reject(new Error('feishu_failed'));}
+      }
+      let reason=err.killed ? 'feishu_timeout' : 'feishu_failed';
+      for(const text of [out,stderr]){
+        if(!text) continue;
+        try {
+          const e=JSON.parse(text).error;
+          if(!e) continue;
+        if(+e?.code===90003087) reason='feishu_quota';
+        else if(e?.type==='authentication') reason='feishu_auth';
+          else if(e?.type==='authorization'||[131006,1770032,3380004,981004,1254302].includes(+e?.code)) reason='denied';
+          break;
+      } catch {}
+      }
+      reject(new Error(reason));
+    });
+    child.stdin.on('error',()=>{});
+    child.stdin.end(body,'utf8');
+  });
+}
+function check(value,re,code){
+  if(!re.test(value||'')) throw Error(code);
+  return value;
+}
+function toRecords(data){
+  const names=data?.fields||[],ids=data?.record_id_list||[],rows=data?.data||[];
+  return ids.map((record_id,i)=>{
+    const row=rows[i]||[],fields={};
+    for(let j=0;j<names.length;j++) fields[names[j]]=row[j];
+    return {record_id,fields};
+  });
+}
+// Internal only. The Pi session never receives a raw CLI or arbitrary URL tool.
+export const feishuBase={
+  async getBase(base){
+    const r=await cli(['base','+base-get','--base-token',check(base,tokenRe,'library_config'),'--as','user','--json']);
+    if(!r.ok || r.identity!=='user' || !r.data?.base) throw Error('feishu_failed');
+    return r.data.base;
+  },
+  async createBase(folder,name,tableName,fields){
+    const r=await cli(['base','+base-create','--folder-token',check(folder,tokenRe,'invalid_folder'),
+      '--name',name,'--table-name',tableName,'--fields',JSON.stringify(fields),'--time-zone','Asia/Shanghai','--as','user','--json']);
+    if(!r.ok || r.identity!=='user' || !r.data) throw Error('feishu_failed');
+    return r.data.base||r.data;
+  },
+  async listTables(base){
+    const r=await cli(['base','+table-list','--base-token',check(base,tokenRe,'library_config'),'--as','user','--json']);
+    if(!r.ok || r.identity!=='user' || !Array.isArray(r.data?.tables)) throw Error('feishu_failed');
+    return r.data.tables;
+  },
+  async listFields(base,table){
+    const r=await cli(['base','+field-list','--base-token',check(base,tokenRe,'library_config'),
+      '--table-id',check(table,tableRe,'library_config'),'--as','user','--json']);
+    if(!r.ok || r.identity!=='user' || !Array.isArray(r.data?.fields)) throw Error('feishu_failed');
+    return r.data.fields;
+  },
+  async createTable(base,{name,fields}){
+    const r=await cli(['base','+table-create','--base-token',check(base,tokenRe,'library_config'),
+      '--name',name,'--fields',JSON.stringify(fields),'--as','user','--json']);
+    if(!r.ok || r.identity!=='user' || !r.data) throw Error('feishu_failed');
+    return r.data.table||r.data;
+  },
+  async listRecords(base,table,{filter,fieldIds=[],limit=100,offset=0}={}){
+    const args=['base','+record-list','--base-token',check(base,tokenRe,'library_config'),
+      '--table-id',check(table,tableRe,'library_config'),'--format','json',
+      '--limit',String(limit),'--offset',String(offset),'--as','user'];
+    if(filter) args.push('--filter-json',JSON.stringify(filter));
+    for(const f of fieldIds) args.push('--field-id',f);
+    const r=await cli(args);
+    if(!r.ok || r.identity!=='user' || !r.data) throw Error('feishu_failed');
+    return {items:toRecords(r.data),has_more:Boolean(r.data.has_more),next_offset:r.data.next_offset};
+  },
+  async getRecord(base,table,recordId,{fieldIds=[]}={}){
+    const id=check(recordId,recordRe,'library_record');
+    const args=['base','+record-get','--base-token',check(base,tokenRe,'library_config'),
+      '--table-id',check(table,tableRe,'library_config'),'--record-id',id,'--format','json','--as','user'];
+    for(const f of fieldIds) args.push('--field-id',f);
+    const r=await cli(args);
+    if(!r.ok || r.identity!=='user' || !r.data) throw Error('feishu_failed');
+    const rec=toRecords(r.data).find(item=>item.record_id===id);
+    if(!rec) throw Error('library_record');
+    return rec;
+  },
+  async createRecord(base,table,fields){
+    const r=await cli(['base','+record-upsert','--base-token',check(base,tokenRe,'library_config'),
+      '--table-id',check(table,tableRe,'library_config'),'--json',JSON.stringify(fields),'--format','json','--as','user']);
+    if(!r.ok || r.identity!=='user' || !r.data) throw Error('feishu_failed');
+    return r.data;
+  },
+  async updateRecord(base,table,recordId,fields){
+    const id=check(recordId,recordRe,'library_record');
+    const r=await cli(['base','+record-upsert','--base-token',check(base,tokenRe,'library_config'),
+      '--table-id',check(table,tableRe,'library_config'),'--record-id',id,
+      '--json',JSON.stringify(fields),'--format','json','--as','user']);
+    if(!r.ok || r.identity!=='user' || !r.data) throw Error('feishu_failed');
+    return r.data;
+  }
+};
+export async function createDigest(folder,content){
+  const r=await cli(['docs','+create','--as','user','--parent-token',check(folder,tokenRe,'invalid_folder'),
+    '--doc-format','markdown','--title','DR.WU 达尔肤｜可视化选题精选','--content','-','--json'],undefined,content);
+  if(!r.ok || r.identity!=='user') throw Error('feishu_failed');
+  return r.data;
+}
+export async function fetchDigest(docId){
+  const r=await cli(['docs','+fetch','--as','user','--doc',check(docId,tokenRe,'digest_mismatch'),'--detail','with-ids','--json']);
+  if(!r.ok || r.identity!=='user' || !r.data?.document) throw Error('feishu_failed');
+  return r.data.document;
+}
+export async function updateDigest(docId,content,{blockId}={}){
+  const args=['docs','+update','--as','user','--doc',check(docId,tokenRe,'digest_mismatch'),
+    '--doc-format','markdown','--content','-','--json'];
+  if(blockId) args.push('--command','block_replace','--block-id',check(blockId,tokenRe,'digest_mismatch'));
+  else args.push('--command','append');
+  const r=await cli(args,undefined,content);
+  if(!r.ok || r.identity!=='user' || r.data?.result==='failed') throw Error('feishu_failed');
+  return r.data;
+}
+export async function owner(appId){
+  const w=await cli(['whoami']);
+  if(w.profile!==profile || w.appId!==appId || w.identity!=='user' ||
+     !/^ou_[\w]+$/.test(w.onBehalfOf?.openId || '')) throw new Error('feishu_auth');
+  return w.onBehalfOf.openId;
+}
+export async function teamAccount(appId){
+  const openId=await owner(appId);
+  const r=await cli(['api','GET','/open-apis/authen/v1/user_info','--as','user']);
+  const tenant=r.data?.tenant_key;
+  if(!r.ok || r.identity!=='user' || r.data?.open_id!==openId ||
+     typeof tenant!=='string' || !tenant.trim()) throw Error('feishu_auth');
+  return {openId,tenant};
+}
+export async function botOpenId(){
+  const r=await cli(['api','GET','/open-apis/bot/v3/info','--as','bot']);
+  if(!r.ok || r.identity!=='bot' || !/^ou_[\w-]+$/.test(r.data?.open_id)) throw Error('bot_identity');
+  return r.data.open_id;
+}
+export function fetchArgs(source,{scope,keywords,anchor}={}){
+  if(!source.url.startsWith(origin+'/')||!/^https:\/\/[a-zA-Z0-9-]+\.feishu\.cn\/(wiki|docx)\/[a-zA-Z0-9]+$/.test(source.url)) throw new Error('invalid_source');
+  const args=['docs','+fetch','--as','user','--doc',source.url,'--scope',scope];
+  if(scope==='outline') return args;
+  args.push('--doc-format','markdown');
+  if(scope==='section' && /^[a-zA-Z0-9]{8,80}$/.test(anchor||'')) return [...args,'--start-block-id',anchor];
+  if(scope==='keyword' && Array.isArray(keywords) && keywords.length>=1 && keywords.length<=4 &&
+    keywords.every(k=>typeof k==='string' && /^[\p{L}\p{N}][\p{L}\p{N} %.-]{0,39}$/u.test(k)))
+    return [...args,'--keyword',keywords.map(k=>k.replaceAll('.','\\.')).join('|')];
+  throw new Error('invalid_scope');
+}
+export async function fetchDoc(source,options){
+  const r=await cli(fetchArgs(source,options),options.signal);
+  const doc=r.data?.document;
+  if(!r.ok || r.identity!=='user' || typeof doc?.content!=='string') throw new Error('unreadable');
+  return {content:doc.content,revision:doc.revision_id};
+}

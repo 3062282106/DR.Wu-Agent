@@ -1,0 +1,46 @@
+{
+  "scopes": {
+    "tenant": [
+      "im:message:send_as_bot",
+      "im:message.p2p_msg:readonly",
+      "im:message.group_at_msg:readonly",
+      "im:chat:read",
+      "im:resource",
+      "im:message:readonly",
+      "cardkit:card:write",
+      "contact:contact.base:readonly",
+      "contact:user.base:readonly",
+      "im:message:update",
+      "wiki:wiki:readonly",
+      "docx:document:readonly",
+      "docs:document.media:download",
+      "drive:file:download",
+      "drive:drive.metadata:readonly",
+      "sheets:spreadsheet:readonly",
+      "sheets:spreadsheet:read"
+    ],
+    "user": [
+      "wiki:wiki:readonly",
+      "docx:document:readonly",
+      "docs:document.media:download",
+      "drive:file:download",
+      "drive:drive.metadata:readonly",
+      "sheets:spreadsheet:readonly",
+      "sheets:spreadsheet:read",
+      "sheets:spreadsheet:write_only",
+      "sheets:spreadsheet",
+      "drive:export:readonly",
+      "docx:document",
+      "docs:document.media:upload",
+      "drive:file:upload",
+      "base:app:read",
+      "base:table:read",
+      "base:field:read",
+      "base:view:read",
+      "base:record:read",
+      "base:record:create",
+      "base:record:update",
+      "offline_access"
+    ]
+  }
+}

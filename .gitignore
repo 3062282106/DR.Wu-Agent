@@ -1,0 +1,22 @@
+node_modules/
+output/
+data/
+.env
+.env.*
+*.log
+*.local.json
+*.xml
+
+# Private workspace
+/docs/feishu-sources.json
+/docs/采集与选题工作流.md
+/docs/达尔肤科传可视化Agent-一期方案.md
+/local/
+*.local.mjs
+*.sqlite*
+*.db
+*.pem
+*.key
+*.pfx
+*.md.local
+/scripts/rehearse.mjs
