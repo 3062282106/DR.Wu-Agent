@@ -1,3 +1,4 @@
+import {evidence} from '../src/evidence.mjs';
 import {seed,rows,append,refreshDigest} from '../src/intake.mjs';
 import {batchPubmed,pubmedSnapshot,historyPages} from '../src/literature.mjs';
 import {home} from '../src/bridge.mjs';
@@ -32,7 +33,7 @@ for(const terms of [['杏仁酸','粉刺'],['粗糙度','成像','皮肤'],['毛
   if(seen.has(p.id)||seen.has(norm(p.doi))||!/(clinical trial|randomized)/i.test(p.types.join())||
      !/skin|acne/i.test(p.title)||/\b(oral|isotretinoin|laser|surgery|injection|supplement|ingestion|dietary|intake|oral supplementation)\b/i.test(p.title) ||
      !/topical|cream|serum|split.face|moisturiz|applied to/i.test(p.abstract+' '+p.title))continue;
-  if(write)await append(name,{论文标题:p.title,来源编号:'PM-'+p.id,发表日期:p.date,期刊:p.journal,PMID:p.id,DOI:p.doi,原始链接:p.url,研究类型:p.types.join(' / '),观察方法:key+'（检索词）',证据范围:'仅摘要元数据，待人工核对研究设计与可视化指标',局限与待核项:'不能外推为达尔肤产品效果，待核实全文、对照和适用对象',入库时间:start.toISOString()},'PMID');
+  if(write)await append(name,{论文标题:p.title,来源编号:'PM-'+p.id,发表日期:p.date,期刊:p.journal,PMID:p.id,DOI:p.doi,原始链接:p.url,研究类型:p.types.join(' / '),观察方法:key+'（检索词）',证据范围:'仅摘要元数据，'+evidence(p),局限与待核项:'不能外推为达尔肤产品效果，待核实全文、对照和适用对象',入库时间:start.toISOString()},'PMID');
   seen.add(p.id);if(p.doi)seen.add(norm(p.doi));added++;
   console.log(p.id,p.title);
  }

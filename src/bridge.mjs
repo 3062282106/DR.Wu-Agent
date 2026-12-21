@@ -178,3 +178,15 @@ export async function fetchDoc(source,options){
   if(!r.ok || r.identity!=='user' || typeof doc?.content!=='string') throw new Error('unreadable');
   return {content:doc.content,revision:doc.revision_id};
 }
+
+export async function visualSource(source){
+ const r=await cli(['docs','+fetch','--as','user','--doc',source.url,'--scope','full','--doc-format','markdown']);
+ if(!r.ok||r.identity!=='user'||!r.data?.document?.content)throw Error('unreadable');
+ return r.data.document;
+}
+export async function visualAsset(token,name){
+ if(!tokenRe.test(token)||!/^visual-[a-f0-9]+\.\w+$/.test(name))throw Error('asset');
+ const r=await cli(['docs','+media-preview','--as','user','--token',token,'--output',name,'--overwrite']);
+ if(!r.ok||r.identity!=='user'||!/^image\/(png|webp|jpeg)$/.test(r.data?.content_type))throw Error('preview_unavailable');
+ return join(home,'run',name);
+}

@@ -1,3 +1,5 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
+import {stage} from './performance.mjs';
 import { owner,teamAccount } from './bridge.mjs';
 import { createScience } from './science.mjs';
 import { imageIntent } from './imagegen.mjs';
@@ -38,7 +40,7 @@ export function teamQueue(report=()=>{}){
     }
     const image=Boolean(imageIntent(text))||/^\/交互(?:\s|$)/.test(text);
     return new Promise((resolve,reject)=>{
-      const job={id,image,progress,run,resolve,reject};
+      const job={id,image,progress,run:AsyncLocalStorage.bind(()=>{stage('dequeued');return run()}),resolve,reject};
       pending.push(job);
       pump();
       if(!pending.includes(job)) return;

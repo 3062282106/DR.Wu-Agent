@@ -21,6 +21,21 @@ test('Pi uses only the approved tools in an in-memory session',async()=>{
     assert.ok(session.model.contextWindow>0);
   }finally{session.dispose();}
 });
+test('group transport failures are distinct from empty answers and never replay the turn',async()=>{
+  const failure=()=>piResult({stopReason:'error',errorMessage:'fetch failed: disconnected before secure TLS connection was established (ECONNRESET) private'});
+  assert.throws(failure,/^Error: pi_network$/);
+  assert.throws(()=>piResult({stopReason:'error',errorMessage:'401 unauthorized'}),/pi_auth/);
+  const events=[];
+  let calls=0;
+  const respond=createScience({member:{key:'group',serviceOwner:'owner',group:true},
+    check:async()=>'owner',report:name=>events.push(name),openLibrary:()=>null,
+    ask:async()=>{calls++;failure();}});
+  const reply=await respond('group','针对抛光水产品，有啥创意选题吗');
+  assert.match(reply,/网络中断/);
+  assert.doesNotMatch(reply,/private/);
+  assert.equal(calls,1);
+  assert.deepEqual(events,['pi_network']);
+});
 test('reject model fallback and never emit reasoning',()=>{
   const msg={role:'assistant',provider,model,thinkingLevel:thinking,content:[{type:'thinking',text:'omit'},{type:'text',text:'ok'}]};
   assert.equal(piResult(msg),'ok');

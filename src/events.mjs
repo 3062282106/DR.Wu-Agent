@@ -29,7 +29,8 @@ const menuText={
   dw_research:'直接告诉我想查什么。比如「查一下近五年杏仁酸与粉刺的人体研究」或「搜一下 IFSCC 2026 的公开资料」。联网搜索请只提供公开关键词。',
   dw_demo:'已有方向可以直接说「就第二个，做个预演」。也可以直接描述画面，比如「做一个可以拖动的水滴铺展过程」。我会根据画面选择静态图或交互演示。'
 };
-export function handlers({ menuReply,appId,reply, report, respond, progressFor,deliverImage,video,gloss,schedule,routeGroup,supplement }) {
+import {traceRequest} from './performance.mjs';
+export function handlers({ saveTrace,menuReply,appId,reply, report, respond, progressFor,deliverImage,video,gloss,schedule,routeGroup,supplement }) {
   const seen = new Map();
   return {
     'im.message.receive_v1': async ({ message: m, sender, tenant_key, app_id }) => {
@@ -52,7 +53,8 @@ export function handlers({ menuReply,appId,reply, report, respond, progressFor,d
       seen.set(m.message_id, now + 600_000);
       if(!group) report(ping ? 'test_received' : 'question_received');
       // Acknowledge the inbound event promptly. Feishu also deduplicates via uuid.
-      void Promise.resolve().then(async () => {
+      void traceRequest(group,saveTrace,async () => {
+       try{
         const meta={tenant:tenant_key,senderTenant:sender.tenant_key,appId:app_id};
         let route,earlyCard;
         const send=async(kind,msg_type,content)=>{
@@ -74,7 +76,11 @@ export function handlers({ menuReply,appId,reply, report, respond, progressFor,d
           if(earlyCard) route.bind?.(earlyCard);
           if(route.key){meta.topic=route.key;text=route.text;}
         }
-        const sendImage=deliverImage?buffer=>deliverImage(buffer,send):undefined;
+        let sequence=0;
+        const sendImage=deliverImage?buffer=>{
+          const index=sequence++;
+          return deliverImage(buffer,(kind,type,body)=>send(index?kind+'-'+index:kind,type,body));
+        }:undefined;
         async function finish(content){
           if(progress && await progress.finish(content.text)){
             report('answer_replied');
@@ -85,9 +91,9 @@ export function handlers({ menuReply,appId,reply, report, respond, progressFor,d
           if (result?.code !== 0) throw new Error('reply');
           report(ping?'test_replied':'answer_replied');
         }
-        if(ping) return finish(healthCard());
-        if(route?.notice) return finish({text:route.notice});
-        if(supplement && /^\/补充(?:\s|$)/.test(text))return finish({text:await supplement(openId,text.slice(3).trim(),meta)});
+        if(ping) return await finish(healthCard());
+        if(route?.notice) return await finish({text:route.notice});
+        if(supplement && /^\/补充(?:\s|$)/.test(text))return await finish({text:await supplement(openId,text.slice(3).trim(),meta)});
         if(unsupported){
           let item;
           try{item=JSON.parse(m.content);}catch{return;}
@@ -95,14 +101,15 @@ export function handlers({ menuReply,appId,reply, report, respond, progressFor,d
             (m.message_type==='file' && /\.(mp4|mov|webm)$/i.test(item.file_name)))){
             text='拆解这条视频的关键画面与可借鉴的拍法';
             meta.video=()=>video(m.message_id,item.file_key);
-          }else return finish({text:'请发送文字，或私聊上传 MP4、MOV、WebM 视频（100 MB、10 分钟以内）。'});
+          }else return await finish({text:'请发送文字，或私聊上传 MP4、MOV、WebM 视频（100 MB、10 分钟以内）。'});
         }
         if(gloss)meta.gloss=scene=>gloss(send,scene);
         const run=async()=>finish({text:await respond(openId,text,progress,sendImage,meta)});
-        return schedule?schedule(meta.topic||openId,text,progress,run,msg=>finish({text:msg})):run();
-      }).catch(() => {
+        return await (schedule?schedule(meta.topic||openId,text,progress,run,msg=>finish({text:msg})):run());
+       }catch{
         seen.delete(m.message_id);
         report('reply_failed');
+       }
       });
     },
     'application.bot.menu_v6': async event=>{

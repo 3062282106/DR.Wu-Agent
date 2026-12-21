@@ -38,7 +38,7 @@ export function medline(text){
     const types=fields.PT||[];
     if(!/^\d+$/.test(id||'')||!title||!abstract||types.some(t=>/retract|preprint|expression of concern/i.test(t))) continue;
     const doi=[...(fields.AID||[]),...(fields.LID||[])].find(d=>d.endsWith(' [doi]'))?.split(' ')[0];
-    rows.push({id,title,journal:fields.TA?.[0],date:fields.DP?.[0],types,doi,
+    rows.push({id,title,...(fields.PMC?.[0]?{pmcid:fields.PMC[0]}:{}),journal:fields.TA?.[0],date:fields.DP?.[0],types,doi,
       url:'https://pubmed.ncbi.nlm.nih.gov/'+id+'/',abstract:abstract.slice(0,2500),truncated:abstract.length>2500});
   }
   return rows;
@@ -105,19 +105,33 @@ export const literatureParams=Type.Object({
   years:Type.Optional(Type.Integer({minimum:1,maximum:20}))
 },{additionalProperties:false});
 
-export async function europePMC({terms,years=5},signal,get=fetch){
+export async function europePMC({terms,years=5,batch=false,since,coverage},signal,get=fetch){
   const today=new Date();
   queryFor(terms,years,today);
   const from=new Date(today);
   from.setUTCFullYear(from.getUTCFullYear()-years);
+  if(since && Date.parse(since)>+from)from.setTime(Date.parse(since));
   const query=terms.map(t=>'('+vocabulary[t].map(w=>'TITLE_ABS:"'+w+'"').join(' OR ')+')').join(' AND ')+
     ' AND FIRST_PDATE:['+from.toISOString().slice(0,10)+' TO '+today.toISOString().slice(0,10)+'] AND HAS_ABSTRACT:Y AND (SRC:MED OR SRC:PMC) NOT PUB_TYPE:"Retracted Publication"';
   const url=new URL('https://www.ebi.ac.uk/europepmc/webservices/rest/search');
-  url.search=new URLSearchParams({query,resultType:'core',format:'json',pageSize:'8'});
+  url.search=new URLSearchParams({query,resultType:'core',format:'json',pageSize:batch?'35':'8'});
   const response=await get(url,{redirect:'error',signal:AbortSignal.any([AbortSignal.timeout(12000),...(signal?[signal]:[])])});
   if(!response.ok)throw Error('epmc_unavailable');
   const data=await response.json();
   if(!Array.isArray(data.resultList?.result))throw Error('epmc_unavailable');
+  if(coverage && batch && since){
+    for(let n=1;n<10 && data.resultList.result.length<data.hitCount && data.nextCursorMark;n++){
+      if(url.searchParams.get('cursorMark')===data.nextCursorMark)break;
+      url.searchParams.set('cursorMark',data.nextCursorMark);
+      const next=await get(url,{redirect:'error',signal:AbortSignal.timeout(12000)});
+      if(!next.ok)throw Error('epmc_unavailable');
+      const page=await next.json();
+      if(!page.resultList?.result?.length)break;
+      data.resultList.result.push(...page.resultList.result);
+      data.nextCursorMark=page.nextCursorMark;
+    }
+  }
+  if(coverage)coverage.complete=data.hitCount<=data.resultList.result.length;
   return data.resultList.result.flatMap(r=>{
     const types=r.pubTypeList?.pubType||[];
     if(!topicFit(r)||!['MED','PMC'].includes(r.source)||! /^(PMC)?\d+$/.test(r.id)||!r.title||!r.abstractText||
@@ -125,25 +139,46 @@ export async function europePMC({terms,years=5},signal,get=fetch){
     const clean=s=>s.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
     const words=(' '+clean(r.title+' '+r.abstractText).toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ');
     if(!terms.every(t=>vocabulary[t].some(w=>words.includes(' '+w.toLowerCase()+' '))))return [];
-    return [{id:String(r.pmid||r.id),title:clean(r.title),doi:r.doi,date:r.firstPublicationDate,types,
+    return [{pmcid:r.isOpenAccess==="Y"?r.pmcid:undefined,id:String(r.pmid||r.id),title:clean(r.title),doi:r.doi,date:r.firstPublicationDate,types,
       journal:r.journalInfo?.journal?.title,abstract:clean(r.abstractText).slice(0,2200),
       url:'https://europepmc.org/article/'+r.source+'/'+r.id}];
-  }).slice(0,4);
+  }).slice(0,batch?Infinity:4);
 }
 
-export async function openAlex({terms,years=5},signal,get=fetch){
+export async function openAlex({terms,years=5,batch=false,since,coverage},signal,get=fetch){
  const end=new Date(),start=new Date(end);
  queryFor(terms,years,end);
  start.setUTCFullYear(end.getUTCFullYear()-years);
+ if(since && Date.parse(since)>+start)start.setTime(Date.parse(since));
  const url=new URL('https://api.openalex.org/works');
  url.search=new URLSearchParams({
   search:terms.map(t=>'('+vocabulary[t].map(v=>'"'+v+'"').join(' OR ')+')').join(' AND '),
   filter:'from_publication_date:'+start.toISOString().slice(0,10)+',to_publication_date:'+end.toISOString().slice(0,10)+',is_retracted:false,has_abstract:true,type:article|review',
-  select:'id,ids,title,doi,publication_date,type,abstract_inverted_index','per_page':'8'
+  select:'id,ids,title,doi,publication_date,type,abstract_inverted_index','per_page':batch?'35':'8'
  });
- const res=await get(url,{redirect:'error',signal:AbortSignal.any([AbortSignal.timeout(14000),...(signal?[signal]:[])])});
+ async function pageRequest(){
+  for(let i=0;;i++){
+   const response=await get(url,{redirect:'error',signal:AbortSignal.any([AbortSignal.timeout(14000),...(signal?[signal]:[])])});
+   if(response.status!==429||i>=(batch?3:1))return response;
+   const after=Number(response.headers?.get('retry-after'))||2**i;
+   if(after>12 || (!batch && after>2))return response;
+   await delay(Math.max(1,after)*1000+100,undefined,{signal:signal||undefined});
+  }
+ }
+ const res=await pageRequest();
  if(!res.ok)throw Error('openalex_'+res.status);
  const data=await res.json();
+ if(coverage && batch && since){
+  for(let i=2;i<=10 && data.results.length<data.meta?.count;i++){
+   url.searchParams.set('page',String(i));
+   const next=await pageRequest();
+   if(!next.ok)throw Error('openalex_'+next.status);
+   const page=await next.json();
+   if(!page.results?.length)break;
+   data.results.push(...page.results);
+  }
+ }
+ if(coverage)coverage.complete=data.meta?.count<=data.results.length;
  return data.results.flatMap(r=>{
   if(!/^https:\/\/openalex.org\/W\d+$/.test(r.id)||!r.title||!topicFit(r)||/retract|expression of concern/i.test(r.title))return [];
   const words=[];
@@ -152,7 +187,7 @@ export async function openAlex({terms,years=5},signal,get=fetch){
   const abstract=words.join(' ').trim().slice(0,2200);
   const text=' '+(r.title+' '+abstract).toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ';
   if(!abstract||!terms.every(t=>vocabulary[t].some(w=>text.includes(' '+w.toLowerCase()+' '))))return [];
-  return [{id:r.ids?.pmid?.match(/\/(\d+)\/?$/)?.[1]||r.id.split('/').pop(),url:r.id,
+  return [{pmcid:r.ids?.pmcid?.match(/PMC\d+/)?.[0],id:r.ids?.pmid?.match(/\/(\d+)\/?$/)?.[1]||r.id.split('/').pop(),url:r.id,
     doi:r.doi?.replace(/^https?:\/\/doi\.org\//i,''),title:r.title,date:r.publication_date,types:[r.type],abstract}];
- }).slice(0,4);
+ }).slice(0,batch?Infinity:4);
 }

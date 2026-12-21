@@ -15,13 +15,30 @@ try {
         $net.ProxyServer -match '^127\.0\.0\.1:(\d{1,5})$') {
         $env:HTTPS_PROXY = 'http://' + $net.ProxyServer
         $env:NODE_USE_ENV_PROXY = '1'
-        $env:NO_PROXY = 'localhost,127.0.0.1,.feishu.cn,.ncbi.nlm.nih.gov,.ebi.ac.uk,api.openalex.org,' + $env:NO_PROXY
+        $env:DW_WS_PROXY = $env:HTTPS_PROXY
+        $env:NO_PROXY = 'localhost,127.0.0.1,.feishu.cn,' + $env:NO_PROXY
     }
     $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
     if ($PSVersionTable.PSEdition -eq 'Core') { $env:DW_POWERSHELL = Join-Path $PSHOME 'pwsh.exe' }
     # Pass via a private stdin pipe, never via command arguments or environment.
-    @($credential.UserName, $credential.GetNetworkCredential().Password) | & $node $entry
-    $code = $LASTEXITCODE
+    $stopFile = Join-Path $folder 'stop-supervisor'
+    if (Test-Path -LiteralPath $stopFile) { Remove-Item -LiteralPath $stopFile }
+    $attempt = 0
+    while ($true) {
+        $started = [datetime]::UtcNow
+        @($credential.UserName, $credential.GetNetworkCredential().Password) | & $node $entry
+        $code = $LASTEXITCODE
+        if ($code -in 0, 2 -or (Test-Path -LiteralPath $stopFile)) { break }
+        if (([datetime]::UtcNow - $started).TotalMinutes -ge 5) { $attempt = 0 }
+        if ($attempt -ge 5) { break }
+        $delay = @(2, 5, 10, 20, 40)[$attempt]
+        $attempt++
+        for ($i = 0; $i -lt $delay; $i++) {
+            if (Test-Path -LiteralPath $stopFile) { break }
+            Start-Sleep -Seconds 1
+        }
+        if (Test-Path -LiteralPath $stopFile) { break }
+    }
 } finally {
     $lock.ReleaseMutex()
     $lock.Dispose()

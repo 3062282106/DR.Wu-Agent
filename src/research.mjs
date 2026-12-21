@@ -46,10 +46,12 @@ function headings(text){
 const page=Type.Optional(Type.Integer({minimum:1,description:'页码，从 1 开始'}));
 const schema=props=>Type.Object(props,{additionalProperties:false});
 const pageSize=2600;
+import {evidence} from './evidence.mjs';
+import {timed,tick} from './performance.mjs';
 export const toolLimit=24;
 export function createResearch({sources=catalog,read=fetchDoc,progress,verify=async()=>true,report=()=>{},search=searchPubmed,question="",web=searchWeb,visual,suggest,recall}={}){
   const papers=new Map();
-  let paperCalls=0,webCalls=0;
+  let paperCalls=0,webCalls=0,fullCalls=0;
   const pages=new Map();
   const byId=new Map(sources.map(s=>[s.id,s]));
   const outlines=new Map(),refs=new Map(),failures=new Set(),used=new Set();
@@ -91,7 +93,8 @@ export function createResearch({sources=catalog,read=fetchDoc,progress,verify=as
       progress?.stage(label);
       let result;
       try{
-        result=await fn(params,signal);
+        tick('tool_calls');
+        result=await timed(name,()=>fn(params,signal));
       }catch(e){
         if(blocked || signal?.aborted || ['feishu_auth','denied','changed'].includes(e.message)){
           blocked=true;
@@ -121,9 +124,10 @@ export function createResearch({sources=catalog,read=fetchDoc,progress,verify=as
           for(const p of batch.value){
             let ref=papers.get(p.id)||[...papers.values()].find(q=>q.doi && q.doi.toLowerCase()===p.doi?.toLowerCase());
             if(!ref){
-              ref={...p,source:sources[i],cite:'[P'+(papers.size+1)+']'};
+              ref={...p,screening:evidence(p),source:sources[i],cite:'[P'+(papers.size+1)+']'};
               papers.set(p.id,ref);
             }
+            if(p.pmcid)ref.pmcid=p.pmcid;
             if(!results.includes(ref))results.push(ref);
           }
         });
@@ -146,6 +150,10 @@ export function createResearch({sources=catalog,read=fetchDoc,progress,verify=as
         const source=getDoc(doc);
         const data=await pull(source,{scope:'keyword',keywords,signal});
         const part=portion(clean(data.content),page);
+        if(page===1 && part.fragment && /选题|创意|拍摄|构图|参考图|可视化|画面|设计/.test(question)){
+          const {references}=await import('./visuals.mjs');
+          part.visualHints=await references([question,...keywords].join(' '),[{source,revision:data.revision}]);
+        }
         return {title:source.title,cite:part.fragment?cite(source,data.revision):undefined,...part};
       }),
     tool('feishu_outline','正在查看飞书目录','列出章节编号和标题，无正文。先获取编号再按章节读取。',schema({doc,page}),
@@ -165,6 +173,10 @@ export function createResearch({sources=catalog,read=fetchDoc,progress,verify=as
         if(!row) return {error:'先查本轮目录，选择有效编号'};
         const data=await pull(source,{scope:'section',anchor:row.anchor,signal});
         const part=portion(clean(data.content),page);
+        if(page===1 && part.fragment && /选题|创意|拍摄|构图|参考图|可视化|画面|设计/.test(question)){
+          const {references}=await import('./visuals.mjs');
+          part.visualHints=await references(question+' '+row.title,[{source,revision:data.revision}]);
+        }
         return {title:source.title,chapter:row.title,cite:part.fragment?cite(source,data.revision):undefined,...part};
       })
   ];
@@ -185,6 +197,16 @@ export function createResearch({sources=catalog,read=fetchDoc,progress,verify=as
       if(typeof note!=='string' || note.length>180 || /https?:|[\n\r@]|(?:ou_|oc_|cli_)\w+|密码|密钥|手机号|1[3-9]\d{9}/i.test(note)) return {status:'未生成'};
       suggest(note);
       return {status:'已生成草稿，程序会附在回复中，不要宣称已保存'};
+    }));
+  if(/全文|图表|图注|论文配图|原文图|文献图|仪器方法|研究方法|文献.*选题/.test(question))tools.push(tool('article_figures','正在核对论文图表与方法',
+    '先检索获得论文编号，再按编号读取可获取的 PMC 正文片段、图注和表格摘录。仅返回文字，不代表看到原图。最多两篇。',
+    schema({number:Type.Integer({minimum:1,maximum:24})}),async({number},signal)=>{
+      const p=[...papers.values()][number-1];
+      if(!p?.pmcid||++fullCalls>2)return {error:'未能获取正文，仅可按摘要讨论'};
+      const {readArticle}=await import('./articles.mjs');
+      const data=await readArticle(p.pmcid,signal);
+      p.fullSource=data.url;
+      return {cite:p.cite,url:data.url,excerpts:data.excerpts.slice(0,4),figures:data.figures.slice(0,5)};
     }));
   if(visual)tools.push(tool('visual_demo','正在为已选方向选择表现形式',
     '用户明确选定可视化方向或直接要求制作时，提交一个待执行的演示。按用户指定形式，否则根据观察目标选 image 静态图或 three 交互。brief 必须独立描述主体、画面与变化。仅当明确选自上次灵感库清单时传 libraryIndex，从1开始。一次仅一个。',

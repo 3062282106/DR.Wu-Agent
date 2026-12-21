@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {renderSet} from '../src/production.mjs';
+import {variants,references,rankIdeas} from '../src/visuals.mjs';
+import {program,cap} from '../src/math-scene.mjs';
+import {extractArticle,mergePapers} from '../src/articles.mjs';
+import {createScience} from '../src/science.mjs';
+import {createResearch} from '../src/research.mjs';
+
+test('field programs are bounded and use only math',()=>{
+ const f=program('u 2 * t + sin');
+ assert.equal(f(0,0,.5),Math.sin(.5));
+ for(const p of ['fetch','u +','v t','u '.repeat(50),'constructor','eval'])assert.throws(()=>program(p));
+});
+test('water cap keeps initial volume over the whole motion',()=>{
+ for(let i=0;i<=20;i++){
+  const {a,h}=cap(.8,.96,1.72,i/20);
+  assert.ok(Math.abs(h*(3*a*a+h*h)-.96*(3*.8*.8+.96*.96))<1e-7);
+ }
+});
+test('variants require explicit count, not an ordinal',()=>{
+ assert.equal(variants('就第二张'),1);
+ assert.equal(variants('做两张'),2);
+ assert.equal(variants('给我三个版本'),3);
+ assert.equal(variants('不要两张'),1);
+});
+const base={brief:'test',question:'做两张',verify:async()=>true,generate:async p=>Buffer.from(p.brief)};
+test('one visual revision maximum and quick bypass',async()=>{
+ let checks=0;
+ const r=await renderSet({...base,review:async()=>checks++===0?'主体悬空':''});
+ assert.equal(r.outputs.length,2);assert.match(String(r.outputs[0]),/悬空/);
+ assert.equal(checks,3);
+ await assert.rejects(renderSet({...base,review:async()=>'不一致'}),/review_failed/);
+ await renderSet({...base,question:'快速预览',review:async()=>{checks++}});
+ assert.equal(checks,3);
+});
+test('network failure is visible, verification stops delivery',async()=>{
+ assert.match((await renderSet({...base,review:async()=>{throw Error()}})).notice,/未完成/);
+ await assert.rejects(renderSet({...base,verify:async()=>false}),/feishu_auth/);
+});
+test('only matching revisions may supply visual context and no resource token leaks',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'dw-ref-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const d={source:{id:'test',url:'a'},revision:3};
+ writeFileSync(join(dir,'test.json'),JSON.stringify({url:'a',revision:3,items:[{alt:'毛孔定位',token:'secret'}]}));
+ assert.deepEqual(await references('毛孔',[{...d,revision:1}],dir),[]);
+ const answer=await references('毛孔',[d],dir);
+ assert.equal(answer.length,1);assert.doesNotMatch(JSON.stringify(answer),/secret/);
+ assert.match(answer[0].caption,/仅图片说明/);
+});
+test('similar ideas outside first page are prioritized',()=>{
+ const items=Array.from({length:90},()=>({创意标题:'无关'}));
+ items.push({创意标题:'底妆积粉'});
+ assert.equal(rankIdeas('底妆积粉',items)[0][1],'底妆积粉');
+});
+test('merge linked DOI PMID sources and extract JATS tables',()=>{
+ const results=mergePapers([{id:'1',source:'PM'},{id:'W2',doi:'https://doi.org/10.100/a',source:'OA'},{id:'1',doi:'10.100/A',source:'E'}]);
+ assert.equal(results.length,1);assert.equal(results[0].sources.length,3);
+ const data=extractArticle('<article><body><p>Imaging was used</p><table-wrap><label>T1</label><tr><td>A</td></tr></table-wrap><fig><caption>Map</caption></fig></body></article>');
+ assert.equal(data.excerpts.length,1);assert.equal(data.figures[1].rows[0],'A');
+});
+test('article tools activate only when needed',()=>{
+ assert.ok(!createResearch({question:'你好'}).tools.some(x=>x.name==='article_figures'));
+ assert.ok(createResearch({question:'看下研究图注'}).tools.some(x=>x.name==='article_figures'));
+});
+test('chat never reviews and same topic can revise a specific delivered version',async()=>{
+ const delivered=[],input=[];let checks=0;
+ const s=createScience({check:async()=>'me',generate:async p=>{input.push(p);return Buffer.from('img'+input.length)},review:async()=>{checks++;return ''},ask:async()=>({answer:'ok'})});
+ const run=q=>s('me',q,undefined,async b=>delivered.push(b));
+ await run('聊一下');assert.equal(checks,0);
+ await run('/生图 生成两张 微距');assert.equal(delivered.length,2);
+ await run('/生图 第一张改图，光线更柔和');assert.equal(String(input[2].previous),'img1');
+ await run('/new');await run('/生图 基于原图修改');assert.equal(input.length,3);
+});
+test('transient model failure retries only before tool use or streaming',async()=>{
+ let n=0;
+ const s=createScience({check:async()=>'me',ask:async()=>{if(!n++)throw Error('pi_failed');return {answer:'ok'}}});
+ assert.equal(await s('me','hello'),'ok');assert.equal(n,2);
+});

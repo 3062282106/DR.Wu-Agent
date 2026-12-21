@@ -2,6 +2,7 @@ import * as T from 'three';
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import {RoomEnvironment} from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
+import {program,cap} from './math-scene.mjs';
 const $=s=>document.querySelector(s),data=JSON.parse($('#data').textContent);
 for(const [el,k] of Object.entries({'h1':'title',p:'note','#a':'before','#b':'after'}))$(el).textContent=data[k];
 const canvas=$('canvas'),range=$('input'),play=$('#play');
@@ -10,15 +11,30 @@ renderer.setPixelRatio(Math.min(2,devicePixelRatio));
 renderer.shadowMap.enabled=true;
 renderer.shadowMap.type=T.PCFSoftShadowMap;
 const scene=new T.Scene(),camera=new T.OrthographicCamera(-5,5,3,-3,.01,100);
-scene.background=new T.Color('#102d32');
+const backdrop=document.createElement('canvas');backdrop.width=backdrop.height=512;
+const ctx=backdrop.getContext('2d'),gradient=ctx.createRadialGradient(250,195,20,250,195,365);
+gradient.addColorStop(0,'#496761');gradient.addColorStop(.62,'#203e40');gradient.addColorStop(1,'#0c2026');
+ctx.fillStyle=gradient;ctx.fillRect(0,0,512,512);
+scene.background=new T.CanvasTexture(backdrop);scene.background.colorSpace=T.SRGBColorSpace;
+const grain=new Uint8Array(512*512);let seed=17;
+for(let i=0;i<grain.length;i++){seed=seed*16807%2147483647;grain[i]=seed%256;}
+const bump=new T.DataTexture(grain,512,512,T.RedFormat);
+bump.wrapS=bump.wrapT=T.RepeatWrapping;bump.repeat.set(2,2);bump.needsUpdate=true;
+const soft=new T.DirectionalLight(0xe5f5ff,.38);soft.position.set(4,1,6);scene.add(soft);
+const rim=new T.DirectionalLight(0xd4faff,1.2);rim.position.set(2,3,-4);scene.add(rim);
 const env=new T.PMREMGenerator(renderer);
 scene.environment=env.fromScene(new RoomEnvironment(),.04).texture;
-scene.environmentIntensity=.45;
+scene.environmentIntensity=.36;
 const lamp=new T.DirectionalLight(0xfff3e6,1.65);
 lamp.position.set(-3,7,4);lamp.castShadow=true;
-lamp.shadow.mapSize.set(1024,1024);lamp.shadow.normalBias=.012;
+lamp.shadow.mapSize.set(2048,2048);lamp.shadow.normalBias=.009;
+lamp.shadow.bias=-.00012;
+Object.assign(lamp.shadow.camera,{left:-9,right:9,top:9,bottom:-9});
+lamp.shadow.camera.updateProjectionMatrix();
 scene.add(lamp,new T.HemisphereLight(0xf9ffff,0xaf9588,.43));
 function geometry(k){
+ if(k==='field'){const g=new T.BoxGeometry(1,1,1,54,1,54);return g;}
+ if(k==='cap')return new T.LatheGeometry(Array.from({length:41},(_,i)=>new T.Vector2(i/40,1-i/40)),80);
  if(k==='slab')return new RoundedBoxGeometry(1,1,1,5,.045);
  if(k==='sphere')return new T.SphereGeometry(.5,64,48);
  if(k==='drop'){
@@ -45,39 +61,152 @@ function geometry(k){
  }
  g.computeVertexNormals();return g;
 }
+// Analytic water/air interface with reflected strip lights and a refracted substrate.
+function dropMaterial(o){
+ const base=data.objects.find(k=>k.shape==='slab'&&Math.abs(k.at[0]-o.at[0])<k.size[0]/2&&Math.abs(k.at[2]-o.at[2])<k.size[2]/2);
+ return new T.ShaderMaterial({
+  uniforms:{base:{value:new T.Color(base?.color||'#B6C4C3')},tint:{value:new T.Color(o.color)},height:{value:1}},
+  vertexShader:`varying vec3 n; varying float y;
+    void main(){n=normalMatrix*normal;y=position.y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`varying vec3 n; varying float y;
+   uniform vec3 base,tint;uniform float height;
+   float box(vec2 p,vec2 size,float blur){return 1.-smoothstep(-blur,blur,max(abs(p.x)-size.x,abs(p.y)-size.y));}
+   void main(){
+    vec3 N=normalize(n),I=vec3(0.,0.,-1.),R=reflect(I,N),D=refract(I,N,1./1.333);
+    float z=clamp(N.z,0.,1.),f=.05+.95*pow(1.-z,2.5);
+    vec3 worldDir=normalize((vec4(D,0.)*viewMatrix).xyz);
+    float h=y/max(height,.001);
+    float g=smoothstep(-.34,-.04,worldDir.y);
+    vec3 fill=mix(base*mix(tint,vec3(1.),.58)*vec3(1.,1.12,1.05),vec3(.012,.061,.071),g);
+    fill*=.45+.65*smoothstep(.0,.40,h);
+    fill+=vec3(.43,.8,1.)*exp(-pow(abs(worldDir.y+.18)*11.,2.))*.37;
+    vec3 env=mix(vec3(.018,.052,.065),vec3(.51,.86,.97),smoothstep(.12,.9,R.y));
+    vec3 color=mix(fill,env,f);
+    vec2 uv=mat2(.93,.37,-.37,.93)*R.xy;
+    float key=box(uv-vec2(-.31,.55),vec2(.34,.081),.045);
+    float line=box(uv-vec2(-.31,.38),vec2(.33,.016),.014);
+    float side=box(uv-vec2(.77,.11),vec2(.049,.36),.036);
+    color+=vec3(.84,.94,1.)*(key*.89+line*.48+side*.67)*smoothstep(-.18,.13,R.z);
+    float strip=(1.-smoothstep(.0,.028,abs(h-(.84+.035*N.x))))*smoothstep(-.68,-.38,N.x)*(1.-smoothstep(.12,.28,N.x));
+    color=mix(color,vec3(.93,1.,1.),.58*strip);
+    color*=.55+.45*smoothstep(.04,.28,h);
+    color+=vec3(.72,.93,1.)*(.68*pow(1.-z,14.)+.34*exp(-h*72.));
+    gl_FragColor=vec4(color,1.);
+    #include <colorspace_fragment>
+   }`
+ });
+}
+// Reflect a finite strip light in the surface normal. Broader lobes lose peak intensity.
+const lightPosition={value:0},lightWidth={value:1},lightCenter={value:new T.Vector3()};
+function stripLight(material){
+ material.onBeforeCompile=shader=>{
+  Object.assign(shader.uniforms,{stripOffset:lightPosition,stripScale:lightWidth,stripCenter:lightCenter});
+  shader.vertexShader='varying vec3 labPosition;\n'+shader.vertexShader.replace('#include <project_vertex>',
+    '#include <project_vertex>\nlabPosition=(modelMatrix*vec4(transformed,1.)).xyz;');
+  shader.fragmentShader='varying vec3 labPosition;uniform float stripOffset,stripScale;uniform vec3 stripCenter;\n'+
+   shader.fragmentShader.replace('#include <opaque_fragment>',`
+    vec3 viewDir=isOrthographic?vec3(0.,0.,-1.):-normalize(vViewPosition);
+    vec3 ray=inverseTransformDirection(reflect(viewDir,normal),viewMatrix);
+    vec3 pos=(labPosition-stripCenter)/stripScale;
+    vec2 footprint=pos.xz+(1.25-pos.y)*ray.xz/max(.04,ray.y);
+    float lobe=.018+.51*roughnessFactor*roughnessFactor;
+    float distanceToStrip=dot(footprint,vec2(-.22,.975))-stripOffset;
+    float grain=fract(sin(dot(floor(labPosition.xz*1200./stripScale),vec2(12.9898,78.233)))*43758.5453)-.5;
+    outgoingLight*=1.+grain*.14*roughnessFactor;
+    distanceToStrip+=grain*.052*roughnessFactor;
+    float reflection=exp(-.5*pow(abs(distanceToStrip)/lobe,2.))*.036/lobe;
+    outgoingLight+=vec3(1.,.983,.95)*reflection*smoothstep(.05,.34,ray.y)*(1.-smoothstep(.8,1.3,abs(footprint.x)));
+    #include <opaque_fragment>`);
+ };
+}
+let texture;
 const objects=data.objects.map(o=>{
- const water=o.finish==='water';
- const material=new T.MeshPhysicalMaterial({color:o.color,vertexColors:o.shape==='pore',roughness:water?.085:o.finish==='matte'?.72:.23,
-  metalness:o.finish==='metal'?.86:0,clearcoat:water?1:0,transparent:water,opacity:water?.86:1,side:water?T.FrontSide:T.DoubleSide});
+ const water=o.finish==='water'||o.shape==='cap';
+ const material=o.shape==="cap"?dropMaterial(o):new T.MeshPhysicalMaterial({color:o.color,vertexColors:o.shape==='pore',roughness:water?.035:o.finish==='matte'?.72:.23,
+  metalness:o.finish==='metal'?.86:0,clearcoat:water?1:0,transmission:water?.88:0,ior:1.333,thickness:water?1.35:0,bumpMap:o.finish==="matte"?bump:null,bumpScale:.06,side:water?T.FrontSide:T.DoubleSide});
+ const roughness=o.roughness??material.roughness;
+ if(!water){
+  material.roughness=roughness;
+  if(data.sweep||o.endRoughness!=null||o.roughness!=null)stripLight(material);
+ }
  const mesh=new T.Mesh(geometry(o.shape),material);
+ if(o.finish==='matte' && !water){
+  if(!texture){
+  const tex=document.createElement('canvas');tex.width=tex.height=512;
+  const brush=tex.getContext('2d');brush.fillStyle='#fff';brush.fillRect(0,0,512,512);
+  for(let i=0;i<5400;i++){
+   const rnd=()=>{seed=seed*16807%2147483647;return seed/2147483647};
+   const x=rnd()*512,y=rnd()*512,r=.35+1.18*rnd();
+   brush.fillStyle='rgba(116,63,47,.15)';brush.beginPath();brush.ellipse(x,y,r,r*.64,rnd()*3,0,Math.PI*2);brush.fill();
+   brush.fillStyle='rgba(255,255,255,.55)';brush.fillRect(x-1,y-1,1,1);
+  }
+  texture=new T.CanvasTexture(tex);texture.colorSpace=T.SRGBColorSpace;
+  }
+  material.map=texture;
+ }
+ const f=o.shape==='field'?program(o.formula):null;
+ const p=mesh.geometry.attributes.position;
+ const top=f?Array.from({length:p.count},(_,i)=>p.getY(i)>0):[];
  mesh.rotation.set(...o.rotate.map(T.MathUtils.degToRad));
  mesh.castShadow=!water;mesh.receiveShadow=true;scene.add(mesh);
  return t=>{
+  if(o.endRoughness!=null)material.roughness=T.MathUtils.lerp(roughness,o.endRoughness,t);
+  if(f){
+   for(let i=0;i<p.count;i++)p.setY(i,top[i]?f(p.getX(i)*2,p.getZ(i)*2,t):-1.02);
+   p.needsUpdate=true;mesh.geometry.computeVertexNormals();mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();
+  }
+  if(o.shape==='cap'){
+   const {a,h,R}=cap(o.size[0]/2,o.size[1],o.spread,t);
+   material.uniforms.height.value=h;
+   const arc=2*Math.atan(h/a);
+   for(let i=0;i<p.count;i++){
+    const theta=arc*(1-(i%41)/40),phi=Math.floor(i/41)*Math.PI/40;
+    mesh.geometry.attributes.normal.setXYZ(i,Math.sin(theta)*Math.sin(phi),Math.cos(theta),Math.sin(theta)*Math.cos(phi));
+    p.setXYZ(i,R*Math.sin(theta)*Math.sin(phi),h-R*(1-Math.cos(theta)),R*Math.sin(theta)*Math.cos(phi));
+   }
+   p.needsUpdate=true;mesh.geometry.attributes.normal.needsUpdate=true;mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();
+   mesh.position.set(...o.at.map((v,i)=>T.MathUtils.lerp(v,o.to[i],t)));return;
+  }
   const mix=(a,b)=>a.map((x,i)=>T.MathUtils.lerp(x,b[i],t));
   mesh.position.set(...mix(o.at,o.to));mesh.scale.set(...mix(o.size,o.endSize));
  };
 });
 const bounds=new T.Box3();
-for(const t of [0,1]){objects.forEach(f=>f(t));bounds.expandByObject(scene);}
+for(const t of [0,.25,.5,.75,1]){objects.forEach(f=>f(t));bounds.expandByObject(scene);}
 const c=bounds.getCenter(new T.Vector3()),dim=bounds.getSize(new T.Vector3());
-camera.position.copy(c).add(new T.Vector3(2.3,6,13).normalize().multiplyScalar(25));
+camera.position.copy(c).add(new T.Vector3(...data.camera).normalize().multiplyScalar(25));
+lightWidth.value=Math.max(.01,dim.x,dim.z);
+lightCenter.value.copy(c);
+if(data.sweep){
+ const plane=new T.PlaneGeometry(lightWidth.value*8,lightWidth.value*8);
+ const stage=new T.Mesh(plane,new T.MeshStandardMaterial({color:0x153633,roughness:.78,bumpMap:bump,bumpScale:.018}));
+ stage.rotation.x=-Math.PI/2;stage.position.set(c.x,bounds.min.y-.002,c.z);
+ stage.receiveShadow=true;scene.add(stage);
+}
 const controls=new OrbitControls(camera,canvas);controls.target.copy(c);controls.enablePan=false;
 controls.minZoom=.4;controls.maxZoom=5;controls.update();controls.saveState();
 function fit(){
  const w=canvas.clientWidth,h=canvas.clientHeight,r=w/h;
- const v=Math.max((dim.x+.25*dim.z)/r,dim.y+.5*dim.z,.25)*.62;
+ const v=Math.max(...[new T.Vector3(1,0,0),new T.Vector3(0,1,0)].map((a,i)=>{
+  a.applyQuaternion(camera.quaternion);return (Math.abs(a.x)*dim.x+Math.abs(a.y)*dim.y+Math.abs(a.z)*dim.z)/(i?1:r);
+ }),.25)*.60;
  Object.assign(camera,{left:-v*r,right:v*r,top:v,bottom:-v});camera.updateProjectionMatrix();
  renderer.setSize(w,h,false);
 }
-fit();new ResizeObserver(fit).observe(canvas);
-let playing=true,start=performance.now();
+fit();new ResizeObserver(()=>{fit();dirty=true}).observe(canvas);
+let playing=true,start=performance.now(),dirty=true;controls.addEventListener("change",()=>dirty=true);
 function toggle(b){playing=b;play.textContent=b?'暂停':'播放';}
-range.oninput=()=>toggle(false);
+range.oninput=()=>{dirty=true;toggle(false)};
 play.onclick=()=>{start=performance.now()-Math.acos(1-Number(range.value)/500)*1300;toggle(!playing)};
-$('#reset').onclick=()=>{controls.reset();toggle(false);range.value=0};
+$('#reset').onclick=()=>{dirty=true;controls.reset();toggle(false);range.value=0};
 function render(now){
  if(playing)range.value=500*(1-Math.cos((now-start)/1300));
- objects.forEach(f=>f(range.value/1000));renderer.render(scene,camera);
+ if(playing||dirty){const t=range.value/1000;
+  objects.forEach(f=>f(t));
+  const direction=camera.position.clone().sub(c).normalize();
+  const scale=1.25/Math.max(.04,direction.y);
+  lightPosition.value=-(direction.x*(-.22)+direction.z*.975)*scale+(data.sweep?(t-.5)*.72:0);
+  renderer.render(scene,camera);dirty=false;}
  requestAnimationFrame(render);
 }
 requestAnimationFrame(render);
