@@ -81,7 +81,7 @@ function dropMaterial(o){
    float box(vec2 p,vec2 size,float blur){return 1.-smoothstep(-blur,blur,max(abs(p.x)-size.x,abs(p.y)-size.y));}
    void main(){
     vec3 N=normalize(n),I=vec3(0.,0.,-1.),R=reflect(I,N),D=refract(I,N,1./1.333);
-    float z=clamp(N.z,0.,1.),f=.05+.95*pow(1.-z,2.5);
+    float z=clamp(N.z,0.,1.),f=.021+.979*pow(1.-z,5.);
     vec3 worldDir=normalize((vec4(D,0.)*viewMatrix).xyz);
     float h=y/max(height,.001);
     float g=smoothstep(-.34,-.04,worldDir.y);
@@ -92,17 +92,24 @@ function dropMaterial(o){
      vec3 sampleColor=texture2D(surfaceMap,st).rgb;
      fill*=mix(vec3(1.),sampleColor,1.-g);
     #endif
-    fill*=.53+.64*smoothstep(.0,.40,h);
+    fill*=.67+.59*smoothstep(.0,.56,h);
+    fill*=mix(vec3(1.),vec3(1.13,1.04,1.16),h);
+    fill+=vec3(.008,.028,.05)*smoothstep(.02,.35,h);
     fill+=vec3(.43,.8,1.)*exp(-pow(abs(worldDir.y+.18)*11.,2.))*.37;
     vec3 env=mix(vec3(.018,.052,.065),vec3(.51,.86,.97),smoothstep(.12,.9,R.y));
     vec3 color=mix(fill,env,f);
+    float sky=smoothstep(.25,.98,R.y);
+    color+=vec3(.32,.49,.58)*sky*sky*(.15+.85*f);
     vec2 uv=mat2(.93,.37,-.37,.93)*R.xy;
     float key=box(uv-vec2(-.31,.55),vec2(.34,.081),.045);
     float line=box(uv-vec2(-.31,.38),vec2(.33,.016),.014);
     float side=box(uv-vec2(.77,.11),vec2(.049,.36),.036);
     color+=vec3(.84,.94,1.)*(key*.89+line*.48+side*.67)*smoothstep(-.18,.13,R.z);
-    float strip=(1.-smoothstep(.0,.028,abs(h-(.84+.035*N.x))))*smoothstep(-.68,-.38,N.x)*(1.-smoothstep(.12,.28,N.x));
-    color=mix(color,vec3(.93,1.,1.),.58*strip);
+    float edge=exp(-pow(abs(dot(R,normalize(vec3(.12,.84,.53)))-.92)*25.,2.));
+    color+=vec3(.38,.61,.8)*edge*smoothstep(.3,.95,R.y)*.17;
+    float softbox=pow(max(0.,dot(R,normalize(vec3(-.55,.78,-.13)))),9.);
+    color+=vec3(.79,.93,1.)*(.12+1.7*f)*softbox;
+    color=mix(color,vec3(.05,.09,.105),.33*exp(-pow(abs(z-.19)*12.,2.)));
     color*=.55+.45*smoothstep(.04,.28,h);
     color+=vec3(.72,.93,1.)*(.68*pow(1.-z,14.)+.34*exp(-h*72.));
     gl_FragColor=vec4(color,1.);
@@ -136,9 +143,9 @@ function stripLight(material){
 let texture,skin;
 function skinMaterial(m){
  if(!skin){
-  const maps=replicaMaps();
-  const diffuse=new T.DataTexture(maps.color,512,512);
-  const relief=new T.DataTexture(maps.height,512,512,T.RedFormat);
+  const maps=replicaMaps(768);
+  const diffuse=new T.DataTexture(maps.color,768,768);
+  const relief=new T.DataTexture(maps.height,768,768,T.RedFormat);
   diffuse.colorSpace=T.SRGBColorSpace;
   for(const tex of [diffuse,relief]){
    tex.wrapS=tex.wrapT=T.RepeatWrapping;
@@ -147,7 +154,7 @@ function skinMaterial(m){
   }
   skin={diffuse,relief};
  }
- m.map=skin.diffuse;m.bumpMap=skin.relief;m.bumpScale=.018;
+ m.map=skin.diffuse;m.bumpMap=skin.relief;m.bumpScale=.045;
  m.clearcoat=.12;m.clearcoatRoughness=.48;
 }
 function footprint(){
@@ -233,6 +240,39 @@ if(data.sweep){
  stage.receiveShadow=true;scene.add(stage);
 }
 const controls=new OrbitControls(camera,canvas);controls.target.copy(c);controls.enablePan=false;
+const macro=$('#macro');
+const caps=data.objects.filter(o=>o.shape==='cap');
+const autoClose=caps.length===1&&data.objects.length===2&&!caps[0].rotate.some(Boolean)&&data.objects.some(o=>o.shape==='slab'&&o.finish==='skin');
+// Fit the whole trajectory, including the arc above the equator for tall drops.
+function projectedExtent(o){
+ const extent=new T.Vector2();
+ const eye=camera.position.clone().sub(c);
+ for(let i=0;i<=20;i++){
+  const t=i/20,{a,h,R}=cap(o.size[0]/2,o.size[1],o.spread,t);
+  const axis=eye.clone().applyAxisAngle(new T.Vector3(0,1,0),T.MathUtils.degToRad(data.orbitDegrees||0)*t).normalize();
+  const right=new T.Vector3().crossVectors(camera.up,axis).normalize();
+  if(right.lengthSq()<.001)right.set(1,0,0);
+  const up=new T.Vector3().crossVectors(axis,right);
+  const center=new T.Vector3(...o.at).lerp(new T.Vector3(...o.to),t).sub(c);
+  for(let j=0;j<=40;j++){
+   const angle=2*Math.atan(h/a)*j/40;
+   const r=R*Math.sin(angle),y=h-R*(1-Math.cos(angle));
+   const edge=v=>Math.abs(center.dot(v)+v.y*y)+r*Math.hypot(v.x,v.z);
+   extent.x=Math.max(extent.x,edge(right));
+   extent.y=Math.max(extent.y,edge(up));
+  }
+ }
+ return extent;
+}
+const extent=autoClose?projectedExtent(caps[0]):null;
+let closeUp=autoClose;
+function focus(){
+ camera.zoom=closeUp?Math.max(1,Math.min(5,.82*camera.right/extent.x,.82*camera.top/extent.y)):1;
+ camera.updateProjectionMatrix();
+ macro.textContent=closeUp?'全景':'微距';
+}
+macro.hidden=!autoClose;
+macro.onclick=()=>{closeUp=!closeUp;focus();dirty=true};
 controls.minZoom=.4;controls.maxZoom=5;controls.update();controls.saveState();
 function fit(){
  const w=canvas.clientWidth,h=canvas.clientHeight,r=w/h;
@@ -241,13 +281,14 @@ function fit(){
  }),.25)*.60;
  Object.assign(camera,{left:-v*r,right:v*r,top:v,bottom:-v});camera.updateProjectionMatrix();
  renderer.setSize(w,h,false);
+ if(autoClose)focus();
 }
 fit();new ResizeObserver(()=>{fit();dirty=true}).observe(canvas);
 let playing=true,start=performance.now(),dirty=true;controls.addEventListener("change",()=>dirty=true);
 function toggle(b){playing=b;play.textContent=b?'暂停':'播放';}
 range.oninput=()=>{dirty=true;toggle(false)};
 play.onclick=()=>{start=performance.now()-Math.acos(1-Number(range.value)/500)*1300;toggle(!playing)};
-$('#reset').onclick=()=>{dirty=true;controls.reset();toggle(false);range.value=0};
+$('#reset').onclick=()=>{dirty=true;controls.reset();closeUp=autoClose;if(autoClose)focus();toggle(false);range.value=0};
 const initialEye=camera.position.clone().sub(c),axis=new T.Vector3(0,1,0);
 let manual=false;
 controls.addEventListener('start',()=>{manual=true});
