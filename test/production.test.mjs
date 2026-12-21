@@ -79,3 +79,24 @@ test('transient model failure retries only before tool use or streaming',async()
  const s=createScience({check:async()=>'me',ask:async()=>{if(!n++)throw Error('pi_failed');return {answer:'ok'}}});
  assert.equal(await s('me','hello'),'ok');assert.equal(n,2);
 });
+test('long replies preserve paragraphs, emoji and source links without clipping',async()=>{
+ const {replyParts}=await import('../src/events.mjs');
+ const text=('一行中文💡\n').repeat(2600)+'[1] https://example.com';
+ const parts=replyParts(text);
+ assert.ok(parts.length>1);
+ assert.equal(parts.join(''),text);
+ assert.ok(parts.every(x=>x.isWellFormed()&&Buffer.byteLength(JSON.stringify(x))<=14002));
+ const run=createScience({check:async()=>'a',ask:async()=>({answer:text})});
+ assert.equal(await run('a','hello'),text);
+});
+test('synthetic relief is repeatable and light comparisons suppress camera motion',async()=>{
+ const {replicaMaps}=await import('../src/skin-texture.mjs');
+ const a=replicaMaps(64);
+ assert.deepEqual(a,replicaMaps(64));
+ assert.ok(new Set(a.height).size>50);
+ const spec={title:'样板',note:'材料',before:'起点',after:'终点',sweep:true,orbitDegrees:18,objects:[{shape:'slab',finish:'skin',color:'#eeaa88',at:[0,0,0],size:[1,1,1]}]};
+ const {sceneData}=await import('../src/scene.mjs');
+ assert.equal(sceneData(spec).objects[0].finish,'skin');
+ assert.equal(sceneData(spec).orbitDegrees,undefined);
+ assert.throws(()=>sceneData({...spec,orbitDegrees:75}),/orbit/);
+});

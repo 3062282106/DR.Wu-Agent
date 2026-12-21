@@ -1,3 +1,4 @@
+import {replicaMaps} from './skin-texture.mjs';
 import * as T from 'three';
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import {RoomEnvironment} from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -64,11 +65,18 @@ function geometry(k){
 // Analytic water/air interface with reflected strip lights and a refracted substrate.
 function dropMaterial(o){
  const base=data.objects.find(k=>k.shape==='slab'&&Math.abs(k.at[0]-o.at[0])<k.size[0]/2&&Math.abs(k.at[2]-o.at[2])<k.size[2]/2);
+ const replica=base?.finish==='skin'&&!base.rotate.some(Boolean)&&!o.rotate.some(Boolean)&&base.at.every((x,i)=>x===base.to[i])&&base.size.every((x,i)=>x===base.endSize[i]);
+ if(replica&&!skin)skinMaterial({});
  return new T.ShaderMaterial({
-  uniforms:{base:{value:new T.Color(base?.color||'#B6C4C3')},tint:{value:new T.Color(o.color)},height:{value:1}},
-  vertexShader:`varying vec3 n; varying float y;
-    void main(){n=normalMatrix*normal;y=position.y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-  fragmentShader:`varying vec3 n; varying float y;
+  defines:replica?{REPLICA:1}:{},
+  uniforms:{...(replica?{surfaceMap:{value:skin.diffuse},panel:{value:new T.Vector4(base.at[0],base.at[2],base.size[0],base.size[2])}}:{}),base:{value:new T.Color(base?.color||'#B6C4C3')},tint:{value:new T.Color(o.color)},height:{value:1}},
+  vertexShader:`varying vec3 n; varying float y; varying vec3 world;
+    void main(){world=(modelMatrix*vec4(position,1.)).xyz;n=normalMatrix*normal;y=position.y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`varying vec3 n; varying float y;varying vec3 world;
+   #ifdef REPLICA
+    uniform sampler2D surfaceMap;
+    uniform vec4 panel;
+   #endif
    uniform vec3 base,tint;uniform float height;
    float box(vec2 p,vec2 size,float blur){return 1.-smoothstep(-blur,blur,max(abs(p.x)-size.x,abs(p.y)-size.y));}
    void main(){
@@ -78,7 +86,13 @@ function dropMaterial(o){
     float h=y/max(height,.001);
     float g=smoothstep(-.34,-.04,worldDir.y);
     vec3 fill=mix(base*mix(tint,vec3(1.),.58)*vec3(1.,1.12,1.05),vec3(.012,.061,.071),g);
-    fill*=.45+.65*smoothstep(.0,.40,h);
+    #ifdef REPLICA
+     vec2 hit=world.xz+worldDir.xz*y/max(.14,-worldDir.y);
+     vec2 st=.5+vec2(1.,-1.)*(hit-panel.xy)/panel.zw;
+     vec3 sampleColor=texture2D(surfaceMap,st).rgb;
+     fill*=mix(vec3(1.),sampleColor,1.-g);
+    #endif
+    fill*=.53+.64*smoothstep(.0,.40,h);
     fill+=vec3(.43,.8,1.)*exp(-pow(abs(worldDir.y+.18)*11.,2.))*.37;
     vec3 env=mix(vec3(.018,.052,.065),vec3(.51,.86,.97),smoothstep(.12,.9,R.y));
     vec3 color=mix(fill,env,f);
@@ -119,11 +133,44 @@ function stripLight(material){
     #include <opaque_fragment>`);
  };
 }
-let texture;
+let texture,skin;
+function skinMaterial(m){
+ if(!skin){
+  const maps=replicaMaps();
+  const diffuse=new T.DataTexture(maps.color,512,512);
+  const relief=new T.DataTexture(maps.height,512,512,T.RedFormat);
+  diffuse.colorSpace=T.SRGBColorSpace;
+  for(const tex of [diffuse,relief]){
+   tex.wrapS=tex.wrapT=T.RepeatWrapping;
+   tex.generateMipmaps=true;tex.minFilter=T.LinearMipmapLinearFilter;tex.magFilter=T.LinearFilter;
+   tex.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());tex.needsUpdate=true;
+  }
+  skin={diffuse,relief};
+ }
+ m.map=skin.diffuse;m.bumpMap=skin.relief;m.bumpScale=.018;
+ m.clearcoat=.12;m.clearcoatRoughness=.48;
+}
+function footprint(){
+ const disk=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
+  transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,
+  vertexShader:'varying vec2 p;void main(){p=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader:`varying vec2 p;
+  void main(){
+   float r=length(p)*1.42;
+   float shade=.32*exp(-abs(r-1.)*24.)+.18*exp(-abs(length(p-vec2(.045,.04))*1.42-1.)*10.);
+   float glint=exp(-abs(r-1.06)*42.)*smoothstep(-.15,.56,p.x);
+   gl_FragColor=vec4(mix(vec3(.045,.023,.016),vec3(1.),glint),shade+.38*glint);
+   #include <colorspace_fragment>
+  }`
+ }));
+ disk.rotation.x=-Math.PI/2;scene.add(disk);return disk;
+}
 const objects=data.objects.map(o=>{
  const water=o.finish==='water'||o.shape==='cap';
- const material=o.shape==="cap"?dropMaterial(o):new T.MeshPhysicalMaterial({color:o.color,vertexColors:o.shape==='pore',roughness:water?.035:o.finish==='matte'?.72:.23,
+ const material=o.shape==="cap"?dropMaterial(o):new T.MeshPhysicalMaterial({color:o.color,vertexColors:o.shape==='pore',roughness:water?.035:o.finish==='skin'?.52:o.finish==='matte'?.72:.23,
   metalness:o.finish==='metal'?.86:0,clearcoat:water?1:0,transmission:water?.88:0,ior:1.333,thickness:water?1.35:0,bumpMap:o.finish==="matte"?bump:null,bumpScale:.06,side:water?T.FrontSide:T.DoubleSide});
+ if(o.finish==='skin'&&!water)skinMaterial(material);
+ const contact=o.shape==='cap'&&!o.rotate.some(Boolean)&&data.objects.some(k=>k.shape==='slab'&&Math.abs(k.at[1]+k.size[1]/2-o.at[1])<.005&&o.at[1]===o.to[1])?footprint():null;
  const roughness=o.roughness??material.roughness;
  if(!water){
   material.roughness=roughness;
@@ -165,7 +212,9 @@ const objects=data.objects.map(o=>{
     p.setXYZ(i,R*Math.sin(theta)*Math.sin(phi),h-R*(1-Math.cos(theta)),R*Math.sin(theta)*Math.cos(phi));
    }
    p.needsUpdate=true;mesh.geometry.attributes.normal.needsUpdate=true;mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();
-   mesh.position.set(...o.at.map((v,i)=>T.MathUtils.lerp(v,o.to[i],t)));return;
+   mesh.position.set(...o.at.map((v,i)=>T.MathUtils.lerp(v,o.to[i],t)));
+   if(contact){contact.position.copy(mesh.position);contact.position.y+=.001;contact.scale.setScalar(a*1.42)}
+   return;
   }
   const mix=(a,b)=>a.map((x,i)=>T.MathUtils.lerp(x,b[i],t));
   mesh.position.set(...mix(o.at,o.to));mesh.scale.set(...mix(o.size,o.endSize));
@@ -199,10 +248,18 @@ function toggle(b){playing=b;play.textContent=b?'暂停':'播放';}
 range.oninput=()=>{dirty=true;toggle(false)};
 play.onclick=()=>{start=performance.now()-Math.acos(1-Number(range.value)/500)*1300;toggle(!playing)};
 $('#reset').onclick=()=>{dirty=true;controls.reset();toggle(false);range.value=0};
+const initialEye=camera.position.clone().sub(c),axis=new T.Vector3(0,1,0);
+let manual=false;
+controls.addEventListener('start',()=>{manual=true});
+$('#reset').addEventListener('click',()=>{manual=false});
 function render(now){
  if(playing)range.value=500*(1-Math.cos((now-start)/1300));
  if(playing||dirty){const t=range.value/1000;
   objects.forEach(f=>f(t));
+  if(data.orbitDegrees&&!manual){
+   camera.position.copy(initialEye).applyAxisAngle(axis,T.MathUtils.degToRad(data.orbitDegrees)*t).add(c);
+   camera.lookAt(c);
+  }
   const direction=camera.position.clone().sub(c).normalize();
   const scale=1.25/Math.max(.04,direction.y);
   lightPosition.value=-(direction.x*(-.22)+direction.z*.975)*scale+(data.sweep?(t-.5)*.72:0);

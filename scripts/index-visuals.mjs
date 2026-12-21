@@ -17,7 +17,7 @@ for(const d of manifest.sources){
  const f=join(dir,d.id+'.json');
  try{
   const old=JSON.parse(readFileSync(f,'utf8'));
-  const views=new Map(old.items.map(x=>[x.key,{view:x.view,viewSource:x.viewSource}]));
+  const views=new Map(old.items.map(x=>[x.key,{view:x.view,viewSource:x.viewSource,screened:x.screened}]));
   for(const x of items)if(views.has(x.key))Object.assign(x,views.get(x.key));
  }catch(e){if(e.code!=='ENOENT')throw e;}
  writeFileSync(f+'.tmp',JSON.stringify({id:d.id,url:d.url,revision:revision_id,items}));renameSync(f+'.tmp',f);

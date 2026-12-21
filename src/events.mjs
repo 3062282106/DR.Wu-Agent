@@ -30,6 +30,23 @@ const menuText={
   dw_demo:'已有方向可以直接说「就第二个，做个预演」。也可以直接描述画面，比如「做一个可以拖动的水滴铺展过程」。我会根据画面选择静态图或交互演示。'
 };
 import {traceRequest} from './performance.mjs';
+export function replyParts(text,limit=14000){
+  const parts=[];
+  let part='',bytes=0;
+  for(const char of text){
+    const n=Buffer.byteLength(JSON.stringify(char))-2;
+    if(bytes+n>limit){
+      const cut=part.lastIndexOf('\n')+1;
+      const pos=cut>part.length/2?cut:part.length;
+      parts.push(part.slice(0,pos));
+      part=part.slice(pos);
+      bytes=Buffer.byteLength(JSON.stringify(part))-2;
+    }
+    part+=char;bytes+=n;
+  }
+  if(part)parts.push(part);
+  return parts;
+}
 export function handlers({ saveTrace,menuReply,appId,reply, report, respond, progressFor,deliverImage,video,gloss,schedule,routeGroup,supplement }) {
   const seen = new Map();
   return {
@@ -82,13 +99,17 @@ export function handlers({ saveTrace,menuReply,appId,reply, report, respond, pro
           return deliverImage(buffer,(kind,type,body)=>send(index?kind+'-'+index:kind,type,body));
         }:undefined;
         async function finish(content){
-          if(progress && await progress.finish(content.text)){
-            report('answer_replied');
-            return;
+          if(ping){
+            if((await send('ping','interactive',content))?.code!==0)throw Error('reply');
+          }else{
+            const chunks=replyParts(content.text||'');
+            const sent=progress && await progress.finish(chunks[0]);
+            if(!chunks.length)return;
+            for(let i=sent?1:0;i<chunks.length;i++){
+              const result=await send(i?'answer-'+i:'answer','text',{text:chunks[i]});
+              if(result?.code!==0)throw Error('reply');
+            }
           }
-          if (!ping && !content.text) return;
-          const result=await send(ping?'ping':'answer',ping?'interactive':'text',content);
-          if (result?.code !== 0) throw new Error('reply');
           report(ping?'test_replied':'answer_replied');
         }
         if(ping) return await finish(healthCard());
