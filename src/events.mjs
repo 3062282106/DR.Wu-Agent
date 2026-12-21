@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash,randomUUID } from 'node:crypto';
 
 export function healthCard() {
   return {
@@ -48,7 +48,7 @@ export function replyParts(text,limit=14000){
   return parts;
 }
 export function handlers({ saveTrace,menuReply,appId,reply, report, respond, progressFor,deliverImage,video,gloss,schedule,routeGroup,supplement }) {
-  const seen = new Map();
+  const seen = new Map(),actions=new Map();
   return {
     'im.message.receive_v1': async ({ message: m, sender, tenant_key, app_id }) => {
       const group=m?.chat_type==='group';
@@ -125,7 +125,38 @@ export function handlers({ saveTrace,menuReply,appId,reply, report, respond, pro
           }else return await finish({text:'请发送文字，或私聊上传 MP4、MOV、WebM 视频（100 MB、10 分钟以内）。'});
         }
         if(gloss)meta.gloss=scene=>gloss(send,scene);
-        const run=async()=>finish({text:await respond(openId,text,progress,sendImage,meta)});
+        const scope=meta.topic||openId;
+        if(progress?.buttons)progress.actions=labels=>{
+          progress.buttons(labels.map(label=>{
+            const token=randomUUID();
+            const timer=setTimeout(()=>actions.delete(token),600000);timer.unref();
+            actions.set(token,{openId,scope,chat:m.chat_id,async run(){
+              const cmd=label==='查看依据'?'只要文字，核对上轮选题的原始依据和局限':label==='换一批'?'换一批选题，先不生成':label;
+              const post=async value=>{
+                const res=await send(token,'text',{text:value});
+                if(res?.code!==0)throw Error('delivery');
+              };
+              const work=async()=>{
+                if(group){
+                  const routeCheck=await routeGroup({...m,parent_id:m.message_id,content:JSON.stringify({text:'任务状态'})},openId,meta);
+                  if(routeCheck?.key!==scope)return;
+                }
+                const answer=await respond(openId,cmd,undefined,undefined,{...meta,video:undefined,gloss:undefined});
+                let n=0;
+                for(const part of replyParts(answer||'当前话题已失效。')){
+                  const res=await send(token+'-'+n++,'text',{text:part});
+                  if(res?.code!==0)throw Error('delivery');
+                }
+              };
+              return schedule?schedule(scope,cmd,undefined,work,post):work();
+            }});
+            return {label,token};
+          }));
+        };
+        const run=async()=>{
+          for(const [key,item] of actions)if(item.scope===scope)actions.delete(key);
+          return finish({text:await respond(openId,text,progress,sendImage,meta)});
+        };
         return await (schedule?schedule(meta.topic||openId,text,progress,run,msg=>finish({text:msg})):run());
        }catch{
         seen.delete(m.message_id);
@@ -145,7 +176,15 @@ export function handlers({ saveTrace,menuReply,appId,reply, report, respond, pro
         report(result?.code===0?'menu_replied':'menu_failed');
       }catch{report('menu_failed');}
     },
-    'card.action.trigger': async ({ action }) => {
+    'card.action.trigger': async ({ action,operator,context }) => {
+      if(action?.value?.action==='workflow'){
+        const item=actions.get(action.value.token);
+        if(!item||item.openId!==operator?.open_id||(context?.open_chat_id&&context.open_chat_id!==item.chat))
+          return {toast:{type:'warning',content:'请由原发言人操作，或在当前话题直接发送文字。'}};
+        for(const [k,v] of actions)if(v.scope===item.scope)actions.delete(k);
+        void item.run().catch(()=>report('action_failed'));
+        return {toast:{type:'success',content:'正在处理，请查看原话题。'}};
+      }
       if (action?.value?.action !== 'dw_ping') return;
       report('callback_verified');
       return { toast: { type: 'success', content: '飞书卡片回调正常' } };

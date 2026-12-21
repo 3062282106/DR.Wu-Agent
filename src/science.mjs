@@ -12,6 +12,7 @@ import { library,ideaNumber,renderIdeas } from './library.mjs';
 import {fragmentCache} from './doc-cache.mjs';
 import {timed} from './performance.mjs';
 const projectRead=fragmentCache(fetchDoc);
+import {handoff,planIntent,saveIntent} from './workflow.mjs';
 const errors={
   review_failed:'画面修订后仍未通过视觉检查，未发送或标记已使用。可以换个观察角度重试。',
   pi_failed:'本轮模型未返回完整答复，请稍后重试。',
@@ -58,7 +59,7 @@ function queueDemo(task){
   return result;
 }
 export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,resolveModel=currentModel,member,onIdle,brain,contextWindow,refresh,feedback,
-  report=()=>{},prefsDir,store,generate=generateImage,review,search,openLibrary=library}){
+  report=()=>{},flow,prefsDir,store,generate=generateImage,review,search,openLibrary=library}){
   // Each member instance is bound to one storage key. Never delegate arbitrary URLs to the service account.
   const permitted=source=>catalog.some(d=>d.id===source.id && d.url===source.url);
   const read=(source,opts)=>{
@@ -76,7 +77,7 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
       try{await deliver(file)}
       catch{
         progress?.fail();
-        report('image_delivery_failed');
+        flow?.set(batch.task,'待补发');report('image_delivery_failed');
         return (recent.length?'已发出 '+recent.length+' 张，剩余图片未送达。':errors.image_upload)+
           '请在 10 分钟内在原话题回复「补发图片」，无需重新生成。';
       }
@@ -84,7 +85,7 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
       recent.push(batch.files.shift());
     }
     unsent=undefined;
-    report('image_replied');
+    flow?.set(batch.task,'已交付');report('image_replied');
     return '';
   }
   const reset=()=>{drafts.clear();forget();memory=newMemory();last=0;clearTimeout(timer);};
@@ -98,6 +99,7 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
   return async function respond(openId,question,progress,deliverImage,who={actor:openId,prefsDir}){
     if(!openId || (member && member.key!==openId)) return;
     if(running) return openId===identity?'上一条问题还在处理中，请等它回复后再发。':undefined;
+    let task;
     running=true;
     clearTimeout(timer);
     const verify=async()=>await check(appId)===(member?.serviceOwner??openId);
@@ -109,6 +111,10 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
       if(identity!==openId) reset();
       if(last && Date.now()-last>=ttl) clear();
       identity=openId;
+      if(flow){
+        const result=await flow.command(question,openId,who.admin&&!member?.group);
+        if(result)return result;
+      }
       if(question==='/交互')return '请描述需要的场景，例如 /交互 两块板上水滴铺展对比，或 /交互 第二个方向。';
       if(/^\/交互\s+(?:光泽|灯位|光泽校准|光泽度)$/.test(question)){
         progress?.stage('正在发送离线交互演示');
@@ -116,7 +122,7 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
         catch{return '交互文件未能发送，请检查飞书文件上传权限或文件类型限制。';}
       }
       if(feedback && /^\/试拍反馈(?:\s|$)/.test(question))return await feedback(question);
-      if(question==='/new'){clear();return '已清空本次对话。请告诉我新的产品或选题方向。';}
+      if(question==='/new'){flow?.forget(openId);clear();return '已清空本次对话。请告诉我新的产品或选题方向。';}
       if(/^\/(help|status)$/.test(question)) return (member?help.replace('本企业飞书文档','达尔肤目录内文档'):help)+(brain?memoryHelp:'')+(openLibrary()?'\n/灵感 毛孔 查看待使用创意，/同步 重试未完成的状态回写':'')+'\n/交互 水滴在仿肤板上铺展 生成离线 3D 场景，私聊上传视频可拆解镜头\n/补充 只拍手部（问答执行中）\n/试拍反馈 Demo编号 成功 复现条件｜观察和建议（共享）';
       if(brain && /^(?:确认|同意)(?:把这条经验|将这条经验)?(?:加入|记入|存入|共享到)团队记忆[。！!]*$/.test(question)){
         const item=drafts.get(who.actor);
@@ -171,6 +177,7 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
         progress?.begin();
         progress?.stage('正在核对创意的使用状态');
         const flushed=await db.flush(openId);
+        if(flushed)flow?.synced(openId);
         if(refresh && (flushed || question==='/同步'))void refresh().catch(()=>report('digest_failed'));
         if(question==='/同步') return flushed?'已完成待回写 Demo 的状态同步。':'已检查待回写的 Demo，没有待处理记录。';
         const ideas=await db.list(browse[1]?.trim());
@@ -181,7 +188,7 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
         memory.ideas={table:db.table,base:db.base,refs:ideas.map(({id,signature})=>({id,signature}))};
         return answer+await persist();
       }
-      const resend=/^(?:\/补发|补发图片|重新发送剩余图片)[。！!]*$/.test(question);
+      const resend=/^(?:\/补发|补发交互文件|补发图片|重新发送剩余图片)[。！!]*$/.test(question);
       const dynamic=/^\/交互\s+/.test(question);
       const brief=dynamic?question.slice(3).trim():imageIntent(question);
       if(brief==='') return '请明确图片内容，例如 /生图 第二个方向，竖版，或 /生图 玻片上的水滴微距实验。';
@@ -206,12 +213,25 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
         }
         if(!await verify()){clear();return;}
       }
+      if(flow&&(planIntent.test(question)||saveIntent.test(question))){
+        if(saveIntent.test(question)&&!question.includes('到团队灵感库'))return '如需共享，请回复「'+question.replace(/[。！!]+$/,'')+'到团队灵感库」。';
+        if(saveIntent.test(question)&&memory.specified.length)return '指定文档的内容不能自动共享到团队库。';
+        progress?.stage('正在核对选题和试拍条件');
+        const result=await handoff({question,history:memory.history.slice(-4),ask,verify});
+        if(result.startsWith('已收藏')&&refresh)void refresh().catch(()=>report('digest_failed'));
+        return result;
+      }
       if(resend){
         if(unsent?.actor===who.actor){
           for(const {source,revision} of unsent?.sources||[]){
             if((await read(source,{scope:'outline'})).revision!==revision)throw Error('retrieval_stopped');
           }
           if(!await verify())throw Error('feishu_auth');
+        }
+        if(unsent?.html&&unsent.actor===who.actor){
+          const batch=unsent;
+          try{await who.gloss(batch.html)}catch{return '交互文件仍未送达。'}
+          flow?.set(batch.task,'已交付');forget();return '交互文件已补发。';
         }
         const result=await sendRemaining(who.actor,deliverImage,progress);
         return result||'待补发的图片已发送。';
@@ -221,9 +241,10 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
       const checkIdeas=brief===null && !links.length && !(follow && memory.specified.length) &&
         !/^\/文献/.test(question) && /选题|策划|创意|想.{0,6}方向/.test(question) && openLibrary();
       if(checkIdeas)progress?.stage('正在比对已有创意和试拍经验');
-      const [retrieved,ideas]=await Promise.all([
+      const [retrieved,ideas,previousConcepts]=await Promise.all([
         timed('memory',()=>brain?brain.get(basis,who):{local:member?.group?{}:preferences(openId,undefined,prefsDir)}),
-        checkIdeas?timed('ideas',()=>ideaHistory(question,checkIdeas)):undefined
+        checkIdeas?timed('ideas',()=>ideaHistory(question,checkIdeas)):undefined,
+        checkIdeas&&flow?flow.history(openId,memory.sources).catch(()=>[]):undefined
       ]);
       const restricted=links.length || (follow && memory.specified.length) || /^\/文献/.test(question);
       const window=contextWindow||memory.stats?.window||272000;
@@ -241,7 +262,7 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
           const ref=memory.ideas?.refs?.[index-1];
           if(!db || !ref || db.table!==memory.ideas.table || db.base!==memory.ideas.base)
             return '没有找到对应的创意，请先发送 /灵感 获取待使用列表。';
-          if(await db.flush(openId))void refresh?.().catch(()=>report('digest_failed'));
+          if(await db.flush(openId)){flow?.synced(openId);void refresh?.().catch(()=>report('digest_failed'));}
           selected=await db.ready(ref);
         }
         const usePrior=!auto && /第[一二两三四五六七八1-8]|之前|上[面次轮一]|这个|该方向|刚才|刚刚|继续|按.{0,6}方案/.test(brief);
@@ -257,37 +278,50 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
           previous=recent[pos];
           if(!previous && /上一张|刚才那张|基于原图/.test(question))return '没有可用的上一张图。请在同一话题中生成后十分钟内修改。';
         }
-        const {scene,outputs,notice}=await renderSet({brief,context,question,preferences:bounded.preferences,dynamic,ask,generate,review,progress,previous,verify});
+        task=flow?.begin(openId,dynamic?'交互':'图片');
+        const {scene,outputs,notice,qa}=await renderSet({onReview:()=>flow?.set(task,'审核中'),brief,context,question,preferences:bounded.preferences,dynamic,ask,generate,review,progress,previous,verify});
         const buffer=outputs[0];
         report(dynamic?'scene_generated':'image_generated');
         if(!await verify()){clear();return;}
-        if(dynamic){
-          progress?.stage('正在回传交互文件');
-          try{await who.gloss(buffer);}catch{return '交互文件未能发送，未修改创意状态。请检查飞书文件权限或文件类型限制。';}
-        }
-        let syncNote='';
+        flow?.set(task,'回传中',qa);
+        let syncNote=task?'\n任务 '+task+' · 质检'+qa:'';
+        if(flow)try{await flow.archive(task,selected?.brief||brief,useDocs)}catch{syncNote+='\n本地创意归档失败。'}
+        let sync=selected?'待同步':'本地';
         if(selected){
           try{
             const demo=await db.mark(openId,selected);pendingIdeas=undefined;
             if(refresh)void refresh().catch(()=>report('digest_failed'));
             report('idea_marked');
-            syncNote='\n灵感 '+index+' 已标记为已使用。'+(demo?'\nDemo 编号 '+demo:'');
+            sync='已使用';
+            syncNote+='\n灵感 '+index+' 已标记为已使用。'+(demo?'\nDemo 编号 '+demo:'');
           }catch{
             report('idea_sync_pending');
-            syncNote='\n创意状态尚未确认，请发送 /同步 重试。';
+            syncNote+='\n创意状态尚未确认，请发送 /同步 重试。';
+          }
+        }
+        flow?.set(task,'回传中',qa,sync);
+        if(dynamic){
+          progress?.stage('正在回传交互文件');
+          try{await who.gloss(buffer)}catch{
+            flow?.set(task,'待补发');
+            forget();unsent={task,actor:who.actor,html:buffer,sources:useDocs};
+            discard=setTimeout(()=>{forget();if(!last&&!running)onIdle?.()},600000);discard.unref();
+            return '交互文件未能发送。请在十分钟内回复「补发交互文件」。'+syncNote;
           }
         }
         if(!dynamic){
           progress?.stage('图片已生成，正在回传飞书');
           forget();
-          unsent={actor:who.actor,files:outputs.slice(),sources:useDocs};
+          unsent={task,actor:who.actor,files:outputs.slice(),sources:useDocs};
           discard=setTimeout(()=>{forget();if(!last&&!running)onIdle?.()},600000);discard.unref();
           const failure=await sendRemaining(who.actor,deliverImage,progress);
           if(failure)return failure+syncNote;
         }
+        flow?.set(task,'已交付');
+        progress?.actions?.(['复核可行性','生成试拍方案','任务状态']);
         if(dynamic)report('scene_replied');
         const answer=(auto?(dynamic?'已选择 Three.js 交互预演。':'已选择 GPT Image 静态预演。'):'')+(dynamic?'已发送《'+scene.title+'》。下载 HTML 后用浏览器打开，拖动旋转或控制过程。'+scene.before+' → '+scene.after+'。'+scene.note:'已生成并发送 '+outputs.length+' 张 AI 示意图。仅供内部试拍讨论，不代表真实实验或使用结果。');
-        memory=remember(memory,{question,answer,sources:[],specified:memory.specified,stats:memory.stats});
+        memory=remember(memory,{question,answer:answer+(task?'\n选定画面：'+brief:''),sources:useDocs,specified:memory.specified,stats:memory.stats});
         return answer+syncNote+(notice?'\n'+notice:'')+await persist();
       }
       if(brief!==null)return await queueDemo(()=>produce(brief,dynamic));
@@ -310,7 +344,10 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
         ...bounded,
         previousSources:memory.sources.map(d=>d.source.id),
         specified:Boolean(specified.length),sources:sources.map(({id,title})=>({id,title}))};
-      if(ideas)payload.ideaHistory=ideas;
+      if(ideas){
+        payload.ideaHistory=ideas;
+        if(previousConcepts?.length)payload.previousConcepts=previousConcepts;
+      }
       progress?.stage('正在分析问题，选择资料和方法');
       let streamed=false;
       const request=()=>ask(payload,value=>{
@@ -342,6 +379,11 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
         if(who.extras?.length)requested.brief+='\n补充要求 '+who.extras.join('、');
         return await queueDemo(()=>produce(requested.brief,requested.format==='three',requested,docs));
       }
+      if(flow&&checkIdeas&&!failures.length){
+        const candidate=flow.begin(openId,'候选批次','已提案');
+        await flow.archive(candidate,answer,docs).catch(()=>report('archive_failed'));
+        progress?.actions?.(['查看依据','复核可行性','换一批']);
+      }
       const refs=docs.map(d=>'['+d.number+'] '+d.source.title+'\n'+d.source.url).join('\n');
       const webRefs=[...research.pages.values()].map(w=>w.cite+' '+w.title+'\n'+w.url).join('\n');
       const papers=[...research.papers.values()];
@@ -361,6 +403,7 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
         (paperRefs?'\n\n本轮检索的文献\n'+paperRefs:'')+
         (failures.length?'\n未能读取：'+failures.join('、'):'')+note+warning;
     }catch(e){
+      if(task)flow?.set(task,'失败',e.message==='review_failed'?'未通过':null);
       progress?.fail();
       const code=e.message==='source_blocked'?'retrieval_stopped':
         Object.hasOwn(errors,e.message)?e.message:'assistant_failed';

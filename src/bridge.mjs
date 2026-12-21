@@ -122,6 +122,12 @@ export const feishuBase={
     return r.data;
   }
 };
+export async function createPlan(body){
+ const r=await cli(['docs','+create','--as','user','--doc-format','markdown','--title','DR.WU 实验室试拍需求 '+new Date().toISOString().slice(0,10),'--content','-','--json'],undefined,body);
+ const d=r.data,id=d?.document?.document_id||d?.document_id||d?.doc_id||d?.document?.id;
+ if(!r.ok||r.identity!=='user'||!id||!tokenRe.test(id))throw Error('doc_missing');
+ return origin+'/docx/'+id;
+}
 export async function createDigest(folder,content){
   const r=await cli(['docs','+create','--as','user','--parent-token',check(folder,tokenRe,'invalid_folder'),
     '--doc-format','markdown','--title','DR.WU 达尔肤｜可视化选题精选','--content','-','--json'],undefined,content);

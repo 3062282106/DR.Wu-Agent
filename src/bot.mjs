@@ -44,11 +44,12 @@ cleanDrafts();
 const noop = () => {};
 const logger = { debug: noop, info: noop, warn: noop, error: noop, trace: noop };
 const options = { appId, appSecret, domain: Lark.Domain.Feishu, logger, loggerLevel: Lark.LoggerLevel.error };
+import {workflow} from './workflow.mjs';
 import {review} from './review.mjs';
 import {sampleVideo,sendGloss} from './media.mjs';
 const client = new Lark.Client(options);
 const dispatcher = new Lark.EventDispatcher({ logger }).register(handlers({saveTrace:data=>record(home,data),
-  ...createTeam({appId,review,report,refresh:refreshDigest,feedback,contextWindow:state.contextWindow,store:conversationStore({report}),brain:sharedMemory({report}),groups:{
+  ...createTeam({flow:workflow(),appId,review,report,refresh:refreshDigest,feedback,contextWindow:state.contextWindow,store:conversationStore({report}),brain:sharedMemory({report}),groups:{
     async getChat(chat_id){
       const result=await client.im.chat.get({path:{chat_id}});
       if(result.code===0) return result.data;

@@ -1,6 +1,6 @@
 import {designScene,sceneFile} from './scene.mjs';
 import {variants} from './visuals.mjs';
-export async function renderSet({brief,context,question,preferences,dynamic,ask,generate,review,progress,previous,verify}){
+export async function renderSet({brief,context,question,preferences,dynamic,ask,generate,review,progress,previous,verify,onReview}){
  const total=dynamic?1:variants(question);
  const outputs=[],notes=new Set();
  const quick=/快速预览|跳过质检|免质检/.test(question);
@@ -22,7 +22,11 @@ export async function renderSet({brief,context,question,preferences,dynamic,ask,
     catch(e){throw Error(e.message==='image_large'?'image_large':'image_failed')}
    }
    if(!await verify())throw Error('feishu_auth');
+   if(dynamic&&review&&quick){
+    try{await (await import('./review.mjs')).frames(file)}catch{throw Error('bad_scene')}
+   }
    if(review&&!quick){
+    onReview?.();
     progress?.stage(dynamic?'离线渲染并核对场景变化':'检查画面和对照一致性');
     let critique;
     try{critique=await review(file,brief,dynamic);}
@@ -40,5 +44,5 @@ export async function renderSet({brief,context,question,preferences,dynamic,ask,
    outputs.push(file);break;
   }
  }
- return {scene,outputs,notice:[...notes].join('')};
+ return {scene,outputs,qa:quick||!review?'未检查':notes.size?'检查异常':'通过',notice:[...notes].join('')};
 }

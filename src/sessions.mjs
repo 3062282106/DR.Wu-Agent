@@ -7,7 +7,7 @@ import { home } from './bridge.mjs';
 export const retention=14*24*60*60*1000;
 
 // Protect the bounded conversation under the current Windows account. No plaintext in process arguments.
-function dpapi(value,decrypt){
+export function dpapi(value,decrypt){
   const script=[
     "$ErrorActionPreference='Stop'",
     'Add-Type -AssemblyName System.Security',

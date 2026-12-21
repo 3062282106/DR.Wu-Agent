@@ -7,6 +7,14 @@ const features=text=>bigrams(text.normalize('NFKC')
  .replace(/光泽度?|亮泽|反射光|反光/g,'高光').replace(/光带|灯带|条形灯/g,'条灯')
  .replace(/粗糙度?|凹凸|起伏/g,'纹理').replace(/润湿|洇开|摊开/g,'铺展')
  .replace(/液滴|水珠/g,'水滴').replace(/特写|放大镜头/g,'微距'));
+export function similarIdea(a,b){
+ const similarity=k=>{
+  const x=features(String(a[k]||'')),y=features(String(b[k]||''));
+  if(!x.size||!y.size)return 0;
+  return 2*[...x].filter(g=>y.has(g)).length/(x.size+y.size);
+ };
+ return similarity('可见现象')>=.7&&similarity('拍摄方法')>=.72&&(!a.适用产品||!b.适用产品||a.适用产品===b.适用产品);
+}
 export function ideaIndex(){
  let prior=new Map();
  return function rank(query,items,limit=32){

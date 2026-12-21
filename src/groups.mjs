@@ -105,9 +105,9 @@ export function groupRouter({appId,identify,getChat,getBot=botOpenId,store,repor
     const emptyNew=forced && !text;
     text=normalizeImage(text);
     const brief=imageIntent(text);
-    const resend=/^(?:\/补发|补发图片|重新发送剩余图片)[。！!]*$/.test(text);
+    const resend=/^(?:\/补发|补发交互文件|补发图片|重新发送剩余图片)[。！!]*$/.test(text);
     const action=resend || brief!==null || text==='/同步' || /^(确认|同意).{0,10}团队记忆/.test(text);
-    const needsContext=resend || /^\/补充(?:\s|$)/.test(text) || follow.test(text) || (brief!==null && /第[一二两三四五六七八1-8]|上面|继续|这个|刚才|之前|灵感\s*#?[1-8一二三四五六七八]/u.test(brief));
+    const needsContext=/^(?:任务状态|我的任务|复核可行性|收藏这个|收藏当前|生成试拍|帮我生成试拍)/.test(text)||resend || /^\/补充(?:\s|$)/.test(text) || follow.test(text) || (brief!==null && /第[一二两三四五六七八1-8]|上面|继续|这个|刚才|之前|灵感\s*#?[1-8一二三四五六七八]/u.test(brief));
     if(forced && needsContext && action) return {notice:noHistory};
     if(!topic && !forced && !linked && (needsContext || (!action && text.length<=150 && fuzzy.test(text)))){
       const all=room.topics.filter(t=>t.people.includes(who)).sort((a,b)=>b.at-a.at);

@@ -50,8 +50,15 @@ export function createProgress({api,send,patch,report,interval=1000}){
   let closed=false,failed=false,firstSent=false,firstText=false;
   const next=()=>({sequence:++seq,uuid:randomUUID()});
   const path=()=>({card_id:cardId});
-  const spec=(live,streaming=live && !!cardId)=>cardJson({steps,text,phase,live,streaming,failed,
+  let buttons=[];
+  const spec=(live,streaming=live && !!cardId)=>{
+   const card=cardJson({steps,text,phase,live,streaming,failed,
     seconds:Math.max(0,Math.floor((Date.now()-startedAt)/1000))});
+   if(!live&&!failed&&buttons.length)card.body.elements.push({tag:'column_set',columns:buttons.map(({label,token})=>({
+    tag:'column',width:'weighted',weight:1,elements:[{tag:'button',text:{tag:'plain_text',content:label},behaviors:[{type:'callback',value:{action:'workflow',token}}]}]
+   }))});
+   return card;
+  };
   async function raw(card){
     const data=JSON.stringify(card);
     if(!cardId) checked(await patch({path:{message_id:messageId},data:{content:data}}));
@@ -96,6 +103,7 @@ export function createProgress({api,send,patch,report,interval=1000}){
       config:{streaming_mode:false,summary:spec(false).config.summary}})}}));
   }
   return {
+    buttons(items){buttons=items;},
     begin(){
       if(opening) return;
       startedAt=Date.now();
@@ -134,6 +142,7 @@ export function createProgress({api,send,patch,report,interval=1000}){
         return true;
       }catch{
         report('progress_finish_failed');
+        buttons=[];
         try{
           await raw(spec(false,false));
           report('progress_recovered');
