@@ -50,9 +50,15 @@ export function createProgress({api,send,patch,report,interval=1000}){
   let closed=false,failed=false,firstSent=false,firstText=false;
   const next=()=>({sequence:++seq,uuid:randomUUID()});
   const path=()=>({card_id:cardId});
-  let buttons=[];
+  let buttons=[],phaseAt=0,detail='',activity=0;
+  function currentPhase(){
+    if(!phaseAt)return phase;
+    const elapsed=Math.floor((Date.now()-phaseAt)/1000);
+    const quiet=Math.floor((Date.now()-activity)/1000);
+    return [phase,detail,elapsed>=5?'本阶段 '+elapsed+' 秒':'',quiet>=25?'最近 '+quiet+' 秒没有新进度，仍在等待返回。':''].filter(Boolean).join('\n');
+  }
   const spec=(live,streaming=live && !!cardId)=>{
-   const card=cardJson({steps,text,phase,live,streaming,failed,
+   const card=cardJson({steps,text,phase:currentPhase(),live,streaming,failed,
     seconds:Math.max(0,Math.floor((Date.now()-startedAt)/1000))});
    if(!live&&!failed&&buttons.length)card.body.elements.push({tag:'column_set',columns:buttons.map(({label,token})=>({
     tag:'column',width:'weighted',weight:1,elements:[{tag:'button',text:{tag:'plain_text',content:label},behaviors:[{type:'callback',value:{action:'workflow',token}}]}]
@@ -111,10 +117,14 @@ export function createProgress({api,send,patch,report,interval=1000}){
       clock.unref();
       opening=open();
     },
+    detail(value){
+      if(closed||failed)return;
+      detail=value;activity=Date.now();
+    },
     stage(label){
       if(closed || failed) return;
       if(text){steps.push(text);text='';}
-      phase=label;
+      phase=label;phaseAt=activity=Date.now();detail="";
       pump();
     },
     text(value){

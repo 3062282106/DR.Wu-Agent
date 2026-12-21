@@ -1,4 +1,5 @@
 import {designScene,sceneFile} from './scene.mjs';
+import {stage} from './performance.mjs';
 import {variants} from './visuals.mjs';
 export async function renderSet({brief,context,question,preferences,dynamic,ask,generate,review,progress,previous,verify,onReview}){
  const total=dynamic?1:variants(question);
@@ -11,12 +12,14 @@ export async function renderSet({brief,context,question,preferences,dynamic,ask,
    let file;
    const version=total>1?'第'+(n+1)+'/'+total+'张。只生成此张。'+(n?'保持观察目标，探索另一种取景和光线。':'突出最直接的表达。'):'';
    const input={brief:[brief,version,fix].filter(Boolean).join('\n'),context,preferences};
-   progress?.stage((attempt?'按质检建议修订一次 · ':'')+(dynamic?'设计三维结构与动画':'生成静态图 '+(n+1)+'/'+total));
+   if(!dynamic)progress?.stage((attempt?'按质检建议修订一次 · ':'')+'生成静态图 '+(n+1)+'/'+total);
    if(dynamic){
     try{
-     scene=await designScene(input,ask);
+     scene=await designScene(input,ask,progress,attempt?'画面复审修订 · ':'');
+     stage('scene_bundle');
+     progress?.stage('场景校验通过，正在打包 '+scene.objects.length+' 个物体和动画');
      file=await sceneFile(scene);
-    }catch(e){if(['pi_network','pi_auth','pi_timeout'].includes(e.message))throw e;throw Error('bad_scene')}
+    }catch(e){if(['pi_network','pi_auth','pi_timeout'].includes(e.message))throw e;throw Object.assign(Error('bad_scene'),{reason:e.reason})}
    }else{
     try{file=await generate({...input,previous});}
     catch(e){throw Error(e.message==='image_large'?'image_large':'image_failed')}
@@ -29,7 +32,7 @@ export async function renderSet({brief,context,question,preferences,dynamic,ask,
     onReview?.();
     progress?.stage(dynamic?'离线渲染并核对场景变化':'检查画面和对照一致性');
     let critique;
-    try{critique=await review(file,brief,dynamic);}
+    try{critique=await review(file,brief,dynamic,undefined,progress);}
     catch(e){
      if(e.message==='render_error')critique='页面渲染异常，请简化结构并检查参数。';
      else if(e.message==='still')critique='抽样画面相同，请确保主体存在清晰的可见变化。';

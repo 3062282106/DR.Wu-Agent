@@ -377,6 +377,7 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
       if(requested && !failures.length){
         if(who.extras?.some(t=>/停|取消|先不|暂不|别做/.test(t)))return '已暂停生成。';
         if(who.extras?.length)requested.brief+='\n补充要求 '+who.extras.join('、');
+        progress?.stage('已选定方向，等待生成资源');
         return await queueDemo(()=>produce(requested.brief,requested.format==='three',requested,docs));
       }
       if(flow&&checkIdeas&&!failures.length){
@@ -409,6 +410,7 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
         Object.hasOwn(errors,e.message)?e.message:'assistant_failed';
       if(['feishu_auth','retrieval_stopped'].includes(code)) clear();
       report(code);
+      if(code==='bad_scene'&&e.reason)return '三维场景修正后仍未通过校验（'+e.reason+'），未标记已使用。可直接回复“保留这个方向，简化场景再做一次”。';
       return errors[code] || '本次请求未成功，请稍后重试。';
     }finally{
       running=false;

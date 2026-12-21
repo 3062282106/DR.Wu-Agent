@@ -100,3 +100,16 @@ test('synthetic relief is repeatable and light comparisons suppress camera motio
  assert.equal(sceneData(spec).orbitDegrees,undefined);
  assert.throws(()=>sceneData({...spec,orbitDegrees:75}),/orbit/);
 });
+test('scene progress shares counts, repairs one invalid object and validates again',async()=>{
+ const {designScene}=await import('../src/scene.mjs');
+ const log=[],progress={stage:x=>log.push(x),detail:x=>log.push(x)};
+ const obj={shape:'sphere',size:[1,1,1],at:[0,0,0],to:[1,0,0],color:'#ff0022'};
+ const scene=await designScene({},async({correction},_,r)=>{
+  r.onChunk(123);
+  return {answer:JSON.stringify(correction?{repairs:[{index:0,object:obj}]}:
+   {title:'private',before:'a',after:'b',note:'c',objects:[{...obj,size:[-1,1,1]}]})};
+ },progress);
+ assert.equal(scene.objects[0].size[0],1);
+ assert.match(log.join(' '),/123.*正在修正位置或尺寸/);
+ assert.doesNotMatch(log.join(' '),/private|#ff0022/);
+});
