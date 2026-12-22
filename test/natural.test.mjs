@@ -38,3 +38,15 @@ test('menu responds to known clicks and only to the operator',async()=>{
  await click({...e,event_key:'other'});await click({...e,app_id:'x'});await click(e);
  assert.equal(sent.length,1);assert.equal(sent[0].data.receive_id,'ou_x');
 });
+
+test('internal selection and copy review do not expose the demo tool',async()=>{
+ const tools=[];
+ const s=createScience({check:async()=>'me',ask:async(p,cb,r)=>{
+   tools.push(r.tools.some(t=>t.name==='visual_demo'));
+   return {answer:'同一区域复拍，先核对定位误差。',usage:{}};
+ }});
+ for(const q of ['选第二个','就第 2 个吧','确认方向，只写文案','选第二个，做个Demo']){
+  await s('me',q,undefined,async()=>assert.fail('unexpected delivery'));
+ }
+ assert.deepEqual(tools,[false,false,false,true]);
+});

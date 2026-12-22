@@ -1,20 +1,22 @@
 import {askPi} from './agent.mjs';
-export async function frames(html,progress){
+export async function frames(html,progress,light=false){
  const {chromium}=await import('playwright-core');
  const browser=await chromium.launch({channel:'chrome',headless:true,timeout:12000,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']});
+ let guard;
  try{
-  const page=await browser.newPage({viewport:{width:1024,height:760},offline:true});
+  const page=await browser.newPage({viewport:{width:light?640:1024,height:light?475:760},offline:true});
   page.setDefaultTimeout(10000);
   await page.route('**/*',r=>r.abort());
   const errors=[];
   page.on('pageerror',()=>errors.push('page'));
   page.on('console',message=>{if(message.type()==='error'&&/shader|WebGLProgram/i.test(message.text()))errors.push('shader')});
-  const guard=setTimeout(()=>void browser.close().catch(()=>{}),24000);
+  guard=setTimeout(()=>void browser.close().catch(()=>{}),light?8500:24000);
   guard.unref();
   await page.setContent(html.toString());
   const images=[];
-  for(const value of [0,500,1000]){
-   progress?.stage('正在试渲染 · '+['起始','中间','结束'][images.length]+'画面（'+(images.length+1)+'/3）');
+  for(const value of (light?[0,800]:[0,500,1000])){
+   if(light)progress?.detail?.('试播第 '+(images.length+1)+'/2 帧');
+   else progress?.stage('正在试渲染 · '+['起始','中间','结束'][images.length]+'画面（'+(images.length+1)+'/3）');
    const src=await page.evaluate(async value=>{
     const input=document.querySelector('input');input.value=value;input.dispatchEvent(new Event('input'));
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -28,7 +30,10 @@ export async function frames(html,progress){
   if(errors.length)throw Error("render_error");
   if(images.slice(1).every(x=>images[0].equals(x)))throw Error('still');
   return images;
- }finally{await browser.close()}
+ }catch(e){
+  if(/webgl|render_error|Cannot read properties of null/i.test(e.message))throw Error("render_error");
+  throw e;
+ }finally{clearTimeout(guard);await browser.close()}
 }
 export async function review(buffer,brief,dynamic,ask=askPi,progress){
  const imgs=dynamic?await frames(buffer,progress).catch(e=>{throw Error(e.message==='still'?'still':'render_error')}):[buffer];

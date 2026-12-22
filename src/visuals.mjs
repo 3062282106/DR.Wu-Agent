@@ -1,3 +1,4 @@
+import {localJson as readCases} from './config.mjs';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {home} from './bridge.mjs';
@@ -35,18 +36,21 @@ export const rankIdeas=ideaIndex();
 export async function references(query,docs,dir=join(home,'visuals')){
  const keys=features(query);
  if(!keys.size)return [];
+ const cases=dir===join(home,'visuals')?readCases('method-cases',[]):[];
  const hits=await Promise.all(docs.map(async({source,revision})=>{
   if(!/^[a-z0-9_-]+$/i.test(source.id)||!revision)return [];
   try{
    const index=JSON.parse(await readFile(join(dir,source.id+'.json'),'utf8'));
    if(index.url!==source.url||index.revision!==revision)return [];
-   return index.items.map((x,i)=>{
+   const checked=cases.filter(c=>c.source===source.id&&c.revision===revision)
+    .map(c=>({...c,score:[...features(c.caption)].filter(k=>keys.has(k)).length*3,key:index.items[c.position-1]?.key}));
+   return checked.concat(index.items.map((x,i)=>{
     if(!x.view&&(x.screened||/文件夹|论坛|会议现场|活动现场|目录截图|聊天记录|二维码/.test(x.alt)))return {score:0};
     if(/柱状图|折线图|饼图|统计图/.test(x.view)&&!/实拍|微距|特写|照片|显微|图表|数据图/.test(query+' '+x.view))return {score:0};
     const words=features([x.alt,x.view,x.heading].filter(Boolean).join(" "));
     const score=[...keys].filter(k=>words.has(k)).length*(x.view?1.35:1);
     return {score,source:source.id,position:i+1,caption:(x.view?(x.viewSource==='preview'?'预览图构图记录 ':'原图构图记录 ')+x.view:'仅图片说明 '+(x.alt||x.heading||'')).replace(/https?:\/\/\S+|\d+(?:\.\d+)?%?/g,'…').slice(0,108),key:x.key};
-   });
+   }));
   }catch{return []}
  }));
  const out=[];

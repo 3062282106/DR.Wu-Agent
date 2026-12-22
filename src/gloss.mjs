@@ -23,14 +23,14 @@ mesh(shape,new T.MeshStandardMaterial({color:0xe9ae8d,roughness:.24,bumpMap:tex,
 mesh(new RoundedBoxGeometry(.48,.48,.03,4,.02),new T.MeshStandardMaterial({color:0x929292,roughness:1}),-3.77,-1.35,0);
 scene.add(new T.HemisphereLight(0xfff8ee,0xc7dddd,1.33));
 const lamp=new T.RectAreaLight(0xfffaf2,32,.82,6);scene.add(lamp);
-let live=true,phase=-.8,last=0;
+let live=true,phase=-60,last=0;
 function render(deg){
  const a=deg*Math.PI/180;lamp.position.set(6*Math.sin(a),.2,6*Math.cos(a)+.8);lamp.lookAt(0,0,.5);
  range.value=Math.round(deg);out.textContent=Math.round(deg)+'°';gl.render(scene,camera);
 }
 function pause(){live=false;play.textContent='播放';}
 range.oninput=()=>{pause();render(+range.value)};
-play.onclick=()=>{if(live)return pause();live=true;play.textContent='暂停';phase=Math.asin(+range.value/60);};
-document.querySelector('#reset').onclick=()=>{pause();render(0);};
-function frame(t){if(live && t-last>=32){phase+=Math.min(80,t-last)*.00085;last=t;render(60*Math.sin(phase));}requestAnimationFrame(frame);}
-render(-40);requestAnimationFrame(frame);
+play.onclick=()=>{if(live)return pause();live=true;play.textContent='暂停';phase=+range.value>=60?-60:+range.value;};
+document.querySelector('#reset').onclick=()=>{pause();render(-60);};
+function frame(t){if(live && t-last>=32){phase=Math.min(60,phase+Math.min(80,t-last)*.016);last=t;render(phase);if(phase===60){pause();play.textContent='重播'}}requestAnimationFrame(frame);}
+render(-60);requestAnimationFrame(frame);

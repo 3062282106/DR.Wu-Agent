@@ -113,3 +113,18 @@ test('scene progress shares counts, repairs one invalid object and validates aga
  assert.match(log.join(' '),/123.*正在修正位置或尺寸/);
  assert.doesNotMatch(log.join(' '),/private|#ff0022/);
 });
+test('plate dynamic demo reuses the first generated image across review retry',async()=>{
+ const stages=[];let genCalls=0;let reviewCalls=0;
+ const plateJson=JSON.stringify({mode:'plate',title:'显微读图',note:'固定位置',left:'视野A',plate:'均匀显微底图',cues:['观察轮廓']});
+ const r=await renderSet({
+  brief:'细胞轮廓',question:'严格质检 生成动态演示',dynamic:true,verify:async()=>true,
+  ask:async()=>({answer:plateJson}),
+  generate:async()=>{genCalls++;return Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64')},
+  review:async()=>{return reviewCalls++===0?'调整观察轨迹':''},
+  progress:{stage:x=>stages.push(x)}
+ });
+ assert.equal(genCalls,1);
+ assert.equal(reviewCalls,2);
+ assert.equal(r.outputs.length,1);
+ assert.ok(stages.includes('复用已有底图，正在调整交互'));
+});

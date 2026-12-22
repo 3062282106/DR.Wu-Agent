@@ -172,6 +172,7 @@ function footprint(){
  }));
  disk.rotation.x=-Math.PI/2;scene.add(disk);return disk;
 }
+const tags=[];let profiling=false;
 const objects=data.objects.map(o=>{
  const water=o.finish==='water'||o.shape==='cap';
  const material=o.shape==="cap"?dropMaterial(o):new T.MeshPhysicalMaterial({color:o.color,vertexColors:o.shape==='pore',roughness:water?.035:o.finish==='skin'?.52:o.finish==='matte'?.72:.23,
@@ -198,14 +199,64 @@ const objects=data.objects.map(o=>{
   }
   material.map=texture;
  }
- const f=o.shape==='field'?program(o.formula):null;
+ const base=o.shape==='field'?program(o.formula):null;
+ const end=o.endFormula?program(o.endFormula):null;
+ const f=end?(x,z,t)=>T.MathUtils.lerp(base(x,z,t),end(x,z,t),t*t*(3-2*t)):base;
+ const tint=o.endColor?new T.Color(o.endColor):null,initial=(material.color??material.uniforms?.tint?.value)?.clone();
+ const mask=o.mask?program(o.mask):null;
+ const dynamicMask=Boolean(mask&&o.mask.trim().split(/\s+/).includes('t'));
+ const temp=new T.Color();
+ if(mask&&material.color){
+  material.vertexColors=true;
+  material.color.set(0xffffff);
+  mesh.geometry.setAttribute('color',new T.BufferAttribute(new Float32Array(mesh.geometry.attributes.position.count*3),3));
+ }
+ const dynamicField=end||f&&o.formula.trim().split(/\s+/).includes('t');
+ let scan;
+ if(f&&o.profile&&!profiling){
+  profiling=true;
+  $('#profile').hidden=false;
+  scan=new T.Line(new T.BufferGeometry().setAttribute('position',new T.BufferAttribute(new Float32Array(55*3),3)),new T.LineBasicMaterial({color:0xffca69,depthTest:false,toneMapped:false}));
+  scan.renderOrder=999;scan.frustumCulled=false;mesh.add(scan);
+  if(dynamicField){
+   const initPts=[];
+   for(let i=0;i<=54;i++){const x=i/54-.5;initPts.push((i*600/54)+','+(27-24*f(2*x,0,0)));}
+   $('#initial').setAttribute('points',initPts.join(' '));
+  }
+ }
  const p=mesh.geometry.attributes.position;
+ let built=false;
  const top=f?Array.from({length:p.count},(_,i)=>p.getY(i)>0):[];
  mesh.rotation.set(...o.rotate.map(T.MathUtils.degToRad));
  mesh.castShadow=!water;mesh.receiveShadow=true;scene.add(mesh);
+ if(o.tag&&tags.length<3){
+  const el=document.createElement('span');el.textContent=o.tag;$('#tags').append(el);tags.push({mesh,el});
+ }
  return t=>{
+  if(o.window)t=T.MathUtils.clamp((t-o.window[0])/(o.window[1]-o.window[0]),0,1);
   if(o.endRoughness!=null)material.roughness=T.MathUtils.lerp(roughness,o.endRoughness,t);
-  if(f){
+  if(tint&&initial){
+   const phase=t*t*(3-2*t);
+   if(mask&&material.color){
+    const colors=mesh.geometry.attributes.color;
+    for(let i=0;i<p.count;i++){
+     const w=Math.max(0,mask(2*p.getX(i),2*p.getZ(i),t));
+     temp.lerpColors(initial,tint,dynamicMask?w:phase*w);
+     colors.setXYZ(i,temp.r,temp.g,temp.b);
+    }
+    colors.needsUpdate=true;
+   }else (material.color??material.uniforms.tint.value).lerpColors(initial,tint,phase);
+  }
+  if(scan){
+   const z=dynamicField?0:t-.5,attr=scan.geometry.attributes.position,pts=[];
+   for(let i=0;i<=54;i++){
+    const x=i/54-.5,y=f(2*x,2*z,t);
+    attr.setXYZ(i,x,y+.005,z);pts.push((i*600/54)+','+(27-24*y));
+   }
+   attr.needsUpdate=true;$('#current').setAttribute('points',pts.join(' '));
+  }
+  if(f&&(!built||dynamicField)){
+   built=true;
    for(let i=0;i<p.count;i++)p.setY(i,top[i]?f(p.getX(i)*2,p.getZ(i)*2,t):-1.02);
    p.needsUpdate=true;mesh.geometry.computeVertexNormals();mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();
   }
@@ -284,17 +335,21 @@ function fit(){
  if(autoClose)focus();
 }
 fit();new ResizeObserver(()=>{fit();dirty=true}).observe(canvas);
-let playing=true,start=performance.now(),dirty=true;controls.addEventListener("change",()=>dirty=true);
-function toggle(b){playing=b;play.textContent=b?'暂停':'播放';}
+const duration=8500;let playing=true,start=null,dirty=true;controls.addEventListener("change",()=>dirty=true);
+function toggle(b){playing=b;play.textContent=b?'暂停':+range.value===1000?'重播':'播放';}
 range.oninput=()=>{dirty=true;toggle(false)};
-play.onclick=()=>{start=performance.now()-Math.acos(1-Number(range.value)/500)*1300;toggle(!playing)};
-$('#reset').onclick=()=>{dirty=true;controls.reset();closeUp=autoClose;if(autoClose)focus();toggle(false);range.value=0};
+play.onclick=()=>{if(!playing&&+range.value===1000)range.value=0;start=null;dirty=true;toggle(!playing)};
+$('#reset').onclick=()=>{dirty=true;controls.reset();closeUp=autoClose;if(autoClose)focus();range.value=0;toggle(false)};
 const initialEye=camera.position.clone().sub(c),axis=new T.Vector3(0,1,0);
 let manual=false;
 controls.addEventListener('start',()=>{manual=true});
 $('#reset').addEventListener('click',()=>{manual=false});
 function render(now){
- if(playing)range.value=500*(1-Math.cos((now-start)/1300));
+ if(playing){
+  start??=now-duration*Number(range.value)/1000;
+  range.value=Math.min(1000,Math.floor((now-start)*1000/duration));
+  if(+range.value>=1000){dirty=true;toggle(false)}
+ }
  if(playing||dirty){const t=range.value/1000;
   objects.forEach(f=>f(t));
   if(data.orbitDegrees&&!manual){
@@ -304,7 +359,22 @@ function render(now){
   const direction=camera.position.clone().sub(c).normalize();
   const scale=1.25/Math.max(.04,direction.y);
   lightPosition.value=-(direction.x*(-.22)+direction.z*.975)*scale+(data.sweep?(t-.5)*.72:0);
-  renderer.render(scene,camera);dirty=false;}
+  renderer.render(scene,camera);
+  const cue=data.cues?.filter(x=>x.at<=t).at(-1)?.text;
+  $('#cue').textContent=(t===1?'结束':'观察')+'　'+(cue||(t===1?data.after:data.before+' → '+data.after));
+  const boxes=[];
+  for(const {mesh,el} of tags){
+   const pos=mesh.position.clone().project(camera);
+   el.hidden=Math.abs(pos.x)>1||Math.abs(pos.y)>1||Math.abs(pos.z)>1;
+   if(el.hidden)continue;
+   const half=el.offsetWidth/2+6;
+   const x=T.MathUtils.clamp((pos.x+1)*canvas.clientWidth/2,half,canvas.clientWidth-half);
+   let y=Math.max(34,(1-pos.y)*canvas.clientHeight/2-18);
+   while(boxes.some(b=>Math.abs(b.x-x)<half+b.half&&Math.abs(b.y-y)<32))y-=34;
+   el.hidden=y<30;
+   if(!el.hidden){boxes.push({x,y,half});el.style.left=x+'px';el.style.top=y+'px'}
+  }
+  dirty=false;}
  requestAnimationFrame(render);
 }
 requestAnimationFrame(render);

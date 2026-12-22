@@ -6,6 +6,8 @@ import { memoryCommand,memoryHelp } from './shared-memory.mjs';
 
 import { retention as ttl } from './sessions.mjs';
 import { imageIntent,generateImage } from './imagegen.mjs';
+import {methodHints} from './methods.mjs';
+import { discussionOnly } from './editorial.mjs';
 import {renderSet} from './production.mjs';
 import {rankIdeas,references} from './visuals.mjs';
 import { library,ideaNumber,renderIdeas } from './library.mjs';
@@ -59,7 +61,7 @@ function queueDemo(task){
   return result;
 }
 export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,resolveModel=currentModel,member,onIdle,brain,contextWindow,refresh,feedback,
-  report=()=>{},flow,prefsDir,store,generate=generateImage,review,search,openLibrary=library}){
+  report=()=>{},flow,prefsDir,store,generate=generateImage,review,search,openLibrary=library,publish}){
   // Each member instance is bound to one storage key. Never delegate arbitrary URLs to the service account.
   const permitted=source=>catalog.some(d=>d.id===source.id && d.url===source.url);
   const read=(source,opts)=>{
@@ -270,7 +272,8 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
         if(dynamic?!who.gloss:!deliverImage) throw Error('image_upload');
         const useDocs=docs.length?docs:(usePrior||auto?memory.sources:[]);
         const refs=await references(brief,useDocs);
-        const context=[selected?.brief || (usePrior?imageReferences(bounded,brief):''),refs.length?'构图线索，绝不可作为实验依据 '+JSON.stringify(refs):''].filter(Boolean).join('\n');
+        const guides=methodHints(brief);
+        const context=[guides.length?'读图参考，非实测数据 '+JSON.stringify(guides):'',selected?.brief || (usePrior?imageReferences(bounded,brief):''),refs.length?'构图线索，绝不可作为实验依据 '+JSON.stringify(refs):''].filter(Boolean).join('\n');
         let previous;
         if(!dynamic && /上一张|刚才那张|改图|重绘|重画|第[一二三123]张|保留构图|基于原图/.test(question)){
           const which=question.match(/第([一二三123])张/)?.[1];
@@ -287,9 +290,10 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
         let syncNote=task?'\n任务 '+task+' · 质检'+qa:'';
         if(flow)try{await flow.archive(task,selected?.brief||brief,useDocs)}catch{syncNote+='\n本地创意归档失败。'}
         let sync=selected?'待同步':'本地';
+        let demo;
         if(selected){
           try{
-            const demo=await db.mark(openId,selected);pendingIdeas=undefined;
+            demo=await db.mark(openId,selected);pendingIdeas=undefined;
             if(refresh)void refresh().catch(()=>report('digest_failed'));
             report('idea_marked');
             sync='已使用';
@@ -320,7 +324,16 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
         flow?.set(task,'已交付');
         progress?.actions?.(['复核可行性','生成试拍方案','任务状态']);
         if(dynamic)report('scene_replied');
-        const answer=(auto?(dynamic?'已选择 Three.js 交互预演。':'已选择 GPT Image 静态预演。'):'')+(dynamic?'已发送《'+scene.title+'》。下载 HTML 后用浏览器打开，拖动旋转或控制过程。'+scene.before+' → '+scene.after+'。'+scene.note:'已生成并发送 '+outputs.length+' 张 AI 示意图。仅供内部试拍讨论，不代表真实实验或使用结果。');
+        if(publish){
+          try{
+            const pub=await publish({task,demo,scene,outputs,dynamic,brief:selected?.brief||brief,useDocs,qa});
+            if(pub&&!pub.skipped){report('miaoda_synced');syncNote+='\n已同步至妙搭作品库。';}
+          }catch{
+            report('miaoda_failed');
+            syncNote+='\n妙搭作品库同步失败，可稍后补传。';
+          }
+        }
+        const answer=(auto?(dynamic?'已选择 Three.js 交互预演。':'已选择 GPT Image 静态预演。'):'')+(dynamic?'已发送《'+scene.title+'》。下载 HTML 后用浏览器打开，拖动进度条观察。'+scene.before+' → '+scene.after+'。'+scene.note:'已生成并发送 '+outputs.length+' 张 AI 示意图。仅供内部试拍讨论，不代表真实实验或使用结果。');
         memory=remember(memory,{question,answer:answer+(task?'\n选定画面：'+brief:''),sources:useDocs,specified:memory.specified,stats:memory.stats});
         return answer+syncNote+(notice?'\n'+notice:'')+await persist();
       }
@@ -332,7 +345,7 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
         !/不要记录|不要记住|不用记|别记|不沉淀/.test(question)?s=>{draft=s;}:undefined;
       const recall=historyLookup(memory,bounded);
       let requested;
-      const visual=!deliverImage && !who.gloss || links.length || /^(?:\/|仅查)|先不|暂不|别生成|不要生成|不需要生成|只讨论|只要文字|提示词|有什么依据|怎么拍|为什么/.test(question)?undefined:params=>{
+      const visual=discussionOnly(question) || !deliverImage && !who.gloss || links.length || /^(?:\/|仅查)|先不|暂不|别生成|不要生成|不需要生成|只讨论|只要文字|提示词|有什么依据|怎么拍|为什么/.test(question)?undefined:params=>{
         if(requested || !['image','three'].includes(params.format)||!params.brief?.trim()||params.brief.length>1000||/https?:\/\//i.test(params.brief))return {error:'未受理，请核对需求'};
         if(params.libraryIndex && (!lastList||!memory.ideas?.refs?.[params.libraryIndex-1]))return {error:'未找到对应灵感，请核对来源'};
         requested=params;
@@ -340,7 +353,7 @@ export function createScience({appId,check=owner,read:fetch=fetchDoc,ask=askPi,r
       };
       const research=createResearch({visual,question:specified.length?"":question,sources,read,progress,verify,report,search,suggest,recall});
       research.register=who.register;
-      const payload={libraryList:Boolean(lastList),question:question.replace(/^\/搜索\s*/u,'仅用 web_search 查公开网页并标注来源，关键词 ').replace(/^\/文献\s*/u,'只查外部文献，请给出研究类型、主要结论与限制。检索主题为 ').replace(/https?:\/\/[^\s，。；！？、）】]+/gi,'[指定资料]'),
+      const payload={methodReferences:specified.length?[]:methodHints(basis),libraryList:Boolean(lastList),question:question.replace(/^\/搜索\s*/u,'仅用 web_search 查公开网页并标注来源，关键词 ').replace(/^\/文献\s*/u,'只查外部文献，请给出研究类型、主要结论与限制。检索主题为 ').replace(/https?:\/\/[^\s，。；！？、）】]+/gi,'[指定资料]'),
         ...bounded,
         previousSources:memory.sources.map(d=>d.source.id),
         specified:Boolean(specified.length),sources:sources.map(({id,title})=>({id,title}))};

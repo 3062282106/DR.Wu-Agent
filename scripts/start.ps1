@@ -16,7 +16,7 @@ try {
         $env:HTTPS_PROXY = 'http://' + $net.ProxyServer
         $env:NODE_USE_ENV_PROXY = '1'
         $env:DW_WS_PROXY = $env:HTTPS_PROXY
-        $env:NO_PROXY = 'localhost,127.0.0.1,.feishu.cn,' + $env:NO_PROXY
+        $env:NO_PROXY = 'localhost,127.0.0.1,open.feishu.cn,' + $env:NO_PROXY
     }
     $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
     if ($PSVersionTable.PSEdition -eq 'Core') { $env:DW_POWERSHELL = Join-Path $PSHOME 'pwsh.exe' }

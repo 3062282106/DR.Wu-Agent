@@ -150,7 +150,7 @@ export function createResearch({sources=catalog,read=fetchDoc,progress,verify=as
         const source=getDoc(doc);
         const data=await pull(source,{scope:'keyword',keywords,signal});
         const part=portion(clean(data.content),page);
-        if(page===1 && part.fragment && /选题|创意|拍摄|构图|参考图|可视化|画面|设计/.test(question)){
+        if(page===1 && part.fragment && /选题|创意|拍摄|构图|参考图|可视化|画面|设计|实验|仪器|原图|皮肤镜|拉曼|visia|anter/i.test(question)){
           const {references}=await import('./visuals.mjs');
           part.visualHints=await references([question,...keywords].join(' '),[{source,revision:data.revision}]);
         }
@@ -173,7 +173,7 @@ export function createResearch({sources=catalog,read=fetchDoc,progress,verify=as
         if(!row) return {error:'先查本轮目录，选择有效编号'};
         const data=await pull(source,{scope:'section',anchor:row.anchor,signal});
         const part=portion(clean(data.content),page);
-        if(page===1 && part.fragment && /选题|创意|拍摄|构图|参考图|可视化|画面|设计/.test(question)){
+        if(page===1 && part.fragment && /选题|创意|拍摄|构图|参考图|可视化|画面|设计|实验|仪器|原图|皮肤镜|拉曼|visia|anter/i.test(question)){
           const {references}=await import('./visuals.mjs');
           part.visualHints=await references(question+' '+row.title,[{source,revision:data.revision}]);
         }
@@ -209,7 +209,7 @@ export function createResearch({sources=catalog,read=fetchDoc,progress,verify=as
       return {cite:p.cite,url:data.url,excerpts:data.excerpts.slice(0,4),figures:data.figures.slice(0,5)};
     }));
   if(visual)tools.push(tool('visual_demo','正在为已选方向选择表现形式',
-    '用户明确选定可视化方向或直接要求制作时，提交一个待执行的演示。按用户指定形式，否则根据观察目标选 image 静态图或 three 交互。brief 必须独立描述主体、画面与变化。仅当明确选自上次灵感库清单时传 libraryIndex，从1开始。一次仅一个。',
+    '仅在明确要求制作或修改画面时，单纯确认选题不调用。制作时，提交一个待执行的演示。按用户指定形式，否则根据观察目标选 image 静态图或 three 交互。brief 必须独立描述主体、画面与变化。仅当明确选自上次灵感库清单时传 libraryIndex，从1开始。一次仅一个。',
     schema({format:Type.String({enum:['image','three']}),brief:Type.String({minLength:2,maxLength:1000}),libraryIndex:Type.Optional(Type.Integer({minimum:1,maximum:8}))}),
     async params=>visual(params)));
   if(question && !/^\/文献/.test(question))tools.push(tool('web_search','正在搜索公开网页',
