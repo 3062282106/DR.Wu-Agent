@@ -9,7 +9,7 @@ function safe(text){
     .replace(/!\[/g,'！[').replace(/\]\(/g,']（');
 }
 export function display(text){
-  return safe(text).replace(/\n\n(本轮读取的飞书资料|本轮查阅的 PubMed 文献)\n/g,'\n\n**$1**\n')
+  return safe(text).replace(/\n\n(本轮读取的飞书资料|本轮查阅的 PubMed 文献|品牌内部资料（飞书）|用户指定的飞书资料|引用文献|检索到的文献线索|公开网页线索)\n/g,'\n\n**$1**\n')
     .replace(/^\[(\d+)\] ([^\n]+)\n(https:\/\/[a-zA-Z0-9-]+\.feishu\.cn\/(?:docx|wiki)\/[A-Za-z0-9]+)$/gm,
       (_,n,title,url)=>'['+n+'. '+title.replace(/[[\]]/g,'')+']('+url+')')
     .replace(/^\[P(\d+)\] ([^\n]+)\n(https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/\d+\/)$/gm,

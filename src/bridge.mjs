@@ -48,6 +48,15 @@ function check(value,re,code){
   if(!re.test(value||'')) throw Error(code);
   return value;
 }
+// Restrict spreadsheet reads to the configured workbook and fixed A:I rows.
+export async function readBookSheet(token,sheet,range,signal){
+  const cmd=sheet?'+cells-get':'+workbook-info';
+  const args=['sheets',cmd,'--as','bot','--spreadsheet-token',check(token,tokenRe,'books_config'),'--json'];
+  if(sheet)args.push('--sheet-id',check(sheet,tokenRe,'books_config'),'--range',check(range,/^A\d+:I\d+$/,'books_config'),'--include','value');
+  const r=await cli(args,signal);
+  if(!r.ok||r.identity!=='bot'||!r.data)throw Error('books_read');
+  return r.data;
+}
 function toRecords(data){
   const names=data?.fields||[],ids=data?.record_id_list||[],rows=data?.data||[];
   return ids.map((record_id,i)=>{

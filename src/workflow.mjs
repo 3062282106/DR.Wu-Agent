@@ -1,3 +1,5 @@
+import {terms} from './shared-memory.mjs';
+import {outbox} from './outbox.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomUUID} from 'node:crypto';
 import {join} from 'node:path';
@@ -9,12 +11,14 @@ import {similarIdea} from './visuals.mjs';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 export const planIntent=/^(?:请|帮我|给我|把|将|直接|再)*(?:第[一二三四五六七八1-8]个(?:方向|方案)?|这个方向|这个方案|刚才的方案)?(?:整理成|生成|输出|写|做|导出|创建)(?:一份|个)?(?:给实验室的|实验室)?试拍(?:方案|需求|文档)(?:文档|云文档)?[。！!]*$/;
 export const saveIntent=/^(?:请|帮我)?收藏(第[一二三四五六七八1-8]个(?:方向|方案)?|这个方向|这个方案|当前方案)(?:到团队灵感库)?[。！!]*$/;
-export function workflow(file=join(home,'workflow.sqlite'),crypt=dpapi){
+export function workflow(file=join(home,'workflow.sqlite'),crypt=dpapi,options={}){
  const db=new DatabaseSync(file);
  db.exec('CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,room TEXT,kind TEXT,stage TEXT,qa TEXT,sync TEXT,stamp INTEGER,data BLOB); CREATE INDEX IF NOT EXISTS recent ON tasks(room,stamp)');
  db.exec("UPDATE tasks SET stage='中断' WHERE stage IN ('生成中','审核中','回传中')");
  db.prepare('UPDATE tasks SET data=NULL WHERE stamp<?').run(Date.now()-14*86400000);
  db.exec('CREATE TABLE IF NOT EXISTS trials(id TEXT PRIMARY KEY,result TEXT,note BLOB)');
+ db.exec("CREATE TABLE IF NOT EXISTS decisions(id TEXT PRIMARY KEY,result TEXT,note BLOB); DELETE FROM decisions WHERE id IN (SELECT id FROM tasks WHERE data IS NULL); UPDATE trials SET note=NULL WHERE id IN (SELECT id FROM tasks WHERE data IS NULL)");
+ const queue=outbox(db,crypt,options);
  const memo=new Map();
  function remember(id,value){
   if(memo.size>=48)memo.delete(memo.keys().next().value);
@@ -29,34 +33,73 @@ export function workflow(file=join(home,'workflow.sqlite'),crypt=dpapi){
  function set(id,stage,qa=null,sync=null){
   run('UPDATE tasks SET stage=?,qa=coalesce(?,qa),sync=coalesce(?,sync) WHERE id=?',stage,qa,sync,id);
  }
- async function archive(id,brief,docs){
-  const value={brief:brief.slice(0,1300),refs:docs.map(d=>[d.source.id,d.revision])};
+ async function archive(id,brief,docs,evidence=[]){
+  const value={brief:brief.slice(0,1300),evidence:evidence.slice(0,20),refs:docs.map(d=>[d.source.id,d.revision])};
   const payload=Buffer.from(JSON.stringify(value));
   run('UPDATE tasks SET data=? WHERE id=?',await crypt(payload,false),id);
   remember(id,value);
  }
- async function history(room,verified=[]){
-  const out=[];
-  for(const row of db.prepare("SELECT id,data FROM tasks WHERE room=? AND data IS NOT NULL AND stamp>? ORDER BY stamp DESC LIMIT 4").all(hash(room),Date.now()-14*86400000)){
+ async function history(room,verified=[],question=''){
+  const out=[],keys=terms(question).slice(0,80);
+  let remaining=2;
+  for(const row of db.prepare("SELECT t.id,data,d.result decision,d.note reason,r.result trial,r.note FROM tasks t LEFT JOIN decisions d USING(id) LEFT JOIN trials r USING(id) WHERE room=? AND data IS NOT NULL AND stamp>? ORDER BY stamp DESC LIMIT 4").all(hash(room),Date.now()-14*86400000)){
    const value=memo.get(row.id)||JSON.parse(Buffer.from(await crypt(Buffer.from(row.data),true)).toString());
    remember(row.id,value);
    const {brief,refs}=value;
-   if(refs.every(([id,rev])=>verified.some(d=>d.source.id===id&&d.revision===rev)))out.push(brief.slice(0,220));
+   if(!refs.every(([id,rev])=>verified.some(d=>d.source.id===id&&d.revision===rev)))continue;
+   let text=brief.slice(0,220);
+   const overlap=keys.some(k=>brief.toLowerCase().includes(k));
+   if(remaining&&(overlap||/继续|上次|换一批/.test(question))){
+    for(const [kind,result,note] of [['业务',row.decision,row.reason],['试拍',row.trial,row.note]]){
+     if(!result||!note||!remaining)continue;
+     const key=row.id+kind;
+     const reason=memo.get(key)||Buffer.from(await crypt(Buffer.from(note),true)).toString().slice(0,100);
+     remember(key,reason);remaining--;
+     text+=' · '+kind+'反馈（仅供参考）'+result+' '+reason;
+    }
+   }
+   out.push(text);
   }
   return out;
  }
  function synced(room){
   run("UPDATE tasks SET sync='已使用' WHERE id=(SELECT id FROM tasks WHERE room=? AND sync='待同步' ORDER BY stamp DESC LIMIT 1)",hash(room));
  }
- async function command(q,room,admin){
+ async function command(q,room,admin,actor=room){
+  if(q==='同步状态'&&admin){
+   const rows=db.prepare("SELECT state,count(*) n FROM deliveries GROUP BY state").all();
+   return rows.map(r=>'妙搭'+r.state+' '+r.n).join('、')||'暂无妙搭同步记录。';
+  }
+  const retry=q.match(/^重试同步 (DW-[a-f0-9]{8}-[a-f0-9]{3})$/);
+  if(retry)return queue.retry(room,actor,retry[1])?'已重新排队，无需重新生成。':'未找到你的可重试任务。状态为需核对时请先在妙搭确认是否已入库。';
+  const pick=q.match(/^(?:选题反馈\s+)?(DW-[a-f0-9]{8}-[a-f0-9]{3})\s+(采用|淘汰|待验证|已投放)(?:[，,：:\s]+([^\n]{1,200}))?$/);
+  if(pick){
+   const [,id,result,reason='']=pick;
+   if(!db.prepare('SELECT id FROM tasks WHERE id=? AND room=? AND data IS NOT NULL').get(id,hash(room)))return '本话题未找到可反馈的任务。';
+   run('INSERT OR REPLACE INTO decisions VALUES(?,?,?)',id,result,await crypt(Buffer.from(reason||'未填写原因'),false));
+   remember(id+'业务',reason.slice(0,100));
+   return '已保存本话题反馈 '+id+' · '+result+'。仅在本话题相关选题中参考。';
+  }
+  const evidence=q.match(/^查看依据\s+(DW-[a-f0-9]{8}-[a-f0-9]{3})$/);
+  if(evidence){
+   const row=db.prepare("SELECT data FROM tasks WHERE room=? AND id=? AND data IS NOT NULL AND stamp>?").get(hash(room),evidence[1],Date.now()-14*86400000);
+   if(!row)return '本话题没有这项任务的依据记录。';
+   const item=JSON.parse(Buffer.from(await crypt(Buffer.from(row.data),true)).toString());
+   const links=(item.evidence||[]).filter(x=>/^检索线索 |^方法参考 |^图像定位 |^教材索引 /.test(x));
+   return ['任务资料索引，检索命中不代表功效已证实。',...item.refs.flatMap(([id,rev])=>{
+    const doc=catalog.find(d=>d.id===id);
+    return doc?['品牌内部资料 '+doc.title+' r'+rev+' '+doc.url]:[];
+   }),...links].join('\n');
+  }
   const trial=q.match(/^\/试拍反馈\s+(DW-[a-f0-9]{8}-[a-f0-9]{3})\s+(成功|失败|不确定)\s+([^|｜\n]{2,180})[|｜]([^|｜\n]{2,300})$/i);
   if(trial&&db.prepare("SELECT id FROM tasks WHERE id=? AND room=? AND data IS NOT NULL AND kind IN ('图片','交互')").get(trial[1],hash(room))){
     run('INSERT OR REPLACE INTO trials VALUES(?,?,?)',trial[1],trial[2],await crypt(Buffer.from(trial[3]+'｜'+trial[4]),false));
+    remember(trial[1]+'试拍',(trial[3]+'｜'+trial[4]).slice(0,100));
     return '已保存本话题试拍结果 '+trial[1]+' · '+trial[2]+'。需要团队复用时请提交团队记忆。';
   }
   if(/^(?:查看)?(?:任务状态|我的任务)$/.test(q)){
-   const items=db.prepare('SELECT * FROM tasks WHERE room=? ORDER BY stamp DESC LIMIT 8').all(hash(room));
-   return items.map(x=>[x.id,x.kind,x.stage,x.qa,x.sync].join(' · ')).join('\n')||'本话题还没有任务。';
+   const items=db.prepare('SELECT t.*,d.state,b.result decision,r.result trial FROM tasks t LEFT JOIN deliveries d USING(id) LEFT JOIN decisions b USING(id) LEFT JOIN trials r USING(id) WHERE room=? ORDER BY stamp DESC LIMIT 8').all(hash(room));
+   return items.map(x=>[x.id,x.kind,x.stage,x.qa,x.sync,x.decision,x.trial&&'试拍'+x.trial,x.state&&'妙搭'+x.state].filter(Boolean).join(' · ')).join('\n')||'本话题还没有任务。';
   }
   if(!/^(?:业务统计|资料库健康检查|资料健康检查)$/.test(q))return;
   if(!admin)return '请由负责人操作。';
@@ -77,10 +120,13 @@ export function workflow(file=join(home,'workflow.sqlite'),crypt=dpapi){
   return lines.join('\n');
  }
  function forget(room){
+  queue.forget(room);
+  run('DELETE FROM decisions WHERE id IN (SELECT id FROM tasks WHERE room=?)',hash(room));
+  run('UPDATE trials SET note=NULL WHERE id IN (SELECT id FROM tasks WHERE room=?)',hash(room));
   run("UPDATE tasks SET data=NULL WHERE room=?",hash(room));
   memo.clear();
  }
- return {forget,begin,set,synced,archive,history,command,close:()=>db.close()};
+ return {queue,forget,begin,set,synced,archive,history,command,close(){queue.close();db.close()}};
 }
 const method='复核可观察现象、对照和混杂因素，明确样本、固定条件、器材、机位光线、判断标准、失败原因、替代拍法和未验证项。区分材料演示、仪器指标和人体证据。禁止虚构结果和引文。';
 export async function handoff({question,history,ask,verify,create=createPlan,save=append,list=rows}){

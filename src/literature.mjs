@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { Type } from 'typebox';
 
-// Queries consist only of fixed, public terms. No user text or internal product names leave via E-utilities.
+// Only public vocabulary and explicitly supplied bibliographic identifiers reach E-utilities.
 const vocabulary={
   视黄醇:['retinol','retinaldehyde'],维A类:['retinoids','retinoid'],烟酰胺:['niacinamide','nicotinamide'],
   水杨酸:['salicylic acid'],杏仁酸:['mandelic acid'],果酸:['glycolic acid','alpha hydroxy acids'],
@@ -15,11 +15,78 @@ const vocabulary={
   光泽:['skin radiance','skin gloss'],粗糙度:['skin roughness','skin texture'],
   偏振:['cross-polarized photography','polarized imaging','polarization imaging'],表面形貌:['surface topography','optical profilometry','surface metrology'],光学:['optical imaging','light scattering','reflectance'],材料:['polymer film','hydrogel','biomaterial'],润湿:['contact angle','wettability'],
   成像:['skin imaging','3D imaging','dermoscopy','optical profilometry','confocal microscopy'],
+  拉曼:['Raman spectroscopy','confocal Raman'],皮肤超声:['high frequency ultrasound','skin ultrasound'],
+  皮肤镜:['dermoscopy','dermatoscopy'],空间组学:['spatial transcriptomics','spatial omics'],
+  红斑:['erythema','facial redness'],敏感肌:['sensitive skin'],角栓:['comedones','follicular plugs'],
+  表皮:['epidermis','epidermal'],真皮:['dermis','dermal'],角质层:['stratum corneum'],
+  角质形成细胞:['keratinocyte','keratinocytes'],成纤维细胞:['fibroblast','fibroblasts'],
+  黑素细胞:['melanocyte','melanocytes'],黑色素:['melanin','melanogenesis'],
+  胶原:['collagen'],弹性蛋白:['elastin'],细胞外基质:['extracellular matrix'],
+  丝聚蛋白:['filaggrin'],脂质:['lipid','lipids'],紧密连接:['tight junctions','tight junction'],
+  炎症:['inflammation','inflammatory'],氧化应激:['oxidative stress'],光老化:['photoaging','photoageing'],
+  经皮水分流失:['transepidermal water loss','TEWL'],角质层含水量:['stratum corneum hydration','skin hydration','corneometry'],
+  经皮渗透:['skin permeation','percutaneous absorption','skin penetration'],流变:['rheology','rheological'],
+  乳液:['emulsion','emulsions'],成膜:['film formation','film forming'],摩擦:['friction','tribology'],
+  重复性:['repeatability','reproducibility'],随机对照:['randomized controlled trial','randomised controlled trial'],
+  半脸对照:['split face','split-face'],系统综述:['systematic review','meta-analysis'],
   外用:['topical','topically','cream','serum'],防晒:['sunscreen','photoprotection']
 };
+export function englishQuery(terms){
+ if(!Array.isArray(terms)||!terms.length||terms.length>3||terms.some(t=>!Object.hasOwn(vocabulary,t)))throw Error('invalid_terms');
+ return terms.map(t=>vocabulary[t][0]).join(' ');
+}
+// Build a client-side link from public vocabulary only. No search request or model call.
+export function scholarLink(terms,years=5,year=new Date().getFullYear()){
+ queryFor(terms,years);
+ const q=terms.map(t=>'"'+vocabulary[t][0]+'"').join(' ');
+ const url=new URL('https://scholar.google.com/scholar');
+ url.search=new URLSearchParams({q,as_ylo:String(year-years+1),as_yhi:String(year)});
+ return {query:q,url:url.href};
+}
+export function scholarReply(text){
+ if(!/google\s*scholar|谷歌学术|谷歌学者|^\/scholar\b/i.test(text)||
+    /不(?:用|要|查)|别|排除|随机|临床|双盲|人体|体外|特定|限定|关于上|刚才|上一|前面|这个|继续|第二个|pubmed|openalex|联网|分析|对比|总结|选题|综述|生成图片|飞书|https?:|同时|顺便|除了|以及|并且/i.test(text))return;
+ if(!/检索式|检索词|搜索词|搜索式|关键词|检索链接|搜索链接|^\/scholar\b/i.test(text))return;
+ const terms=Object.keys(vocabulary).filter(t=>text.toLowerCase().includes(t.toLowerCase())||
+   vocabulary[t].some(w=>text.toLowerCase().includes(w.toLowerCase())))
+   .filter(t=>t!=='皮肤'||!/(皮肤镜|皮肤超声)/.test(text))
+   .filter(t=>!Object.keys(vocabulary).some(long=>long!==t&&long.includes(t)&&text.includes(long)));
+ if(!terms.length||terms.length>3)return;
+ const n=text.match(/近\s*(\d+|[一二两三四五六七八九十])\s*年/)?.[1];
+ if(!n&&/\d{4}|近.{1,4}年/.test(text))return;
+ const years=n?Number(n)||'零一二三四五六七八九十'.indexOf(n.replace('两','二')):5;
+ if(years<1||years>100)return;
+ const {query,url}=scholarLink(terms,years);
+ return ['Google Scholar · '+terms.join(' × ')+' · 近 '+years+' 个自然年',query,url,'仅生成检索入口，未读取谷歌学术结果。'].join('\n');
+}
+export function paperMatch(a,b){
+ const doi=s=>s?.trim().toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//,'');
+ const title=s=>s?.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+ if(a.pmcid&&a.pmcid===b.pmcid)return true;
+ if(a.doi&&b.doi)return doi(a.doi)===doi(b.doi);
+ if(/^\d+$/.test(a.id)&&/^\d+$/.test(b.id))return a.id===b.id;
+ return title(a.title)?.length>=24&&title(a.title)===title(b.title)&&
+   (!a.date||!b.date||a.date.slice(0,4)===b.date.slice(0,4));
+}
+export function rankPapers(papers,terms,question=''){
+ // Match the kind of study to the question. Publication type alone does not establish validity.
+ const mechanism=/机制|信号通路|分子|细胞|基础科学|组织学|体外|离体/.test(question);
+ const methods=/测量|仪器|重复性|应用科学|方法学|材料|配方|成膜|流变/.test(question);
+ const human=/临床|人体|受试者|随机对照|人群|系统综述/.test(question);
+ const score=p=>{
+  const title=(p.title||'').toLowerCase();
+  const hits=terms.filter(t=>vocabulary[t]?.some(w=>title.includes(w.toLowerCase()))).length;
+  const design=[title,...(p.types||[])].join(' ');
+  const fit=(mechanism&&/mechanism|pathway|in vitro|ex vivo|cellular|histolog|keratinocyte|fibroblast/i.test(design))||
+   (methods&&/reproducib|repeatab|measurement|method|instrument|validation|formulation|rheolog/i.test(design))||
+   (human&&/human|clinical|randomi[sz]ed|cohort|systematic review|meta.analysis/i.test(design));
+  return hits*4+Number(!!p.pmcid)+(fit?2:0);
+ };
+ return papers.sort((a,b)=>score(b)-score(a)||String(b.date||'').localeCompare(a.date||''));
+}
 export function queryFor(terms,years,today=new Date()){
   if(!Array.isArray(terms)||!terms.length||terms.length>3 || terms.some(t=>!Object.hasOwn(vocabulary,t)) ||
-    !Number.isInteger(years)||years<1||years>20) throw Error('invalid_terms');
+    !Number.isInteger(years)||years<1||years>100) throw Error('invalid_terms');
   const groups=terms.map(t=>'('+vocabulary[t].map(v=>'"'+v+'"[Title/Abstract]').join(' OR ')+')');
   const start=new Date(today);
   start.setUTCFullYear(start.getUTCFullYear()-years);
@@ -36,12 +103,42 @@ export function medline(text){
     }
     const id=fields.PMID?.[0],title=fields.TI?.[0],abstract=fields.AB?.join(' ');
     const types=fields.PT||[];
-    if(!/^\d+$/.test(id||'')||!title||!abstract||types.some(t=>/retract|preprint|expression of concern/i.test(t))) continue;
+    if(!/^\d+$/.test(id||'')||!title||!abstract||/^(retracted|retraction|expression of concern)\b/i.test(title)||types.some(t=>/retract|preprint|expression of concern/i.test(t))) continue;
     const doi=[...(fields.AID||[]),...(fields.LID||[])].find(d=>d.endsWith(' [doi]'))?.split(' ')[0];
     rows.push({id,title,...(fields.PMC?.[0]?{pmcid:fields.PMC[0]}:{}),journal:fields.TA?.[0],date:fields.DP?.[0],types,doi,
       url:'https://pubmed.ncbi.nlm.nih.gov/'+id+'/',abstract:abstract.slice(0,2500),truncated:abstract.length>2500});
   }
   return rows;
+}
+// Parse IDs only, never fetch pasted URLs. Keep the tool scoped to this turn.
+const doiPattern=/^10\.\d{4,9}\/[a-z0-9._;()/:+-]{1,160}$/i;
+export function paperInput(text){
+ const ids=new Set();
+ function addPM(id){ids.add(id);return 'PMID '+id;}
+ function addDOI(raw){
+  const id=raw.replace(/[.;]+$/,'').toLowerCase();
+  if(!doiPattern.test(id))return raw;
+  ids.add(id);return 'DOI '+id;
+ }
+ const normalized=text
+   .replace(/https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/([1-9]\d{0,8})\/?(?=$|[\s，。；！？、）】])/gi,(_,id)=>addPM(id))
+   .replace(/https:\/\/(?:dx\.)?doi\.org\/(10\.\d{4,9}\/[a-z0-9._;()/:+-]{1,160})(?=$|[\s，。；！？、）】])/gi,(_,id)=>addDOI(id))
+   .replace(/\bPMID\s*[:：]?\s*([1-9]\d{0,8})(?!\d)/gi,(_,id)=>addPM(id))
+   .replace(/\bdoi\s*[:：]?\s*(10\.\d{4,9}\/[a-z0-9._;()/:+-]{1,160})(?![a-z0-9])/gi,(_,id)=>addDOI(id));
+ if(doiPattern.test(text.trim()))addDOI(text.trim());
+ return {normalized,ids:[...ids].slice(0,4)};
+}
+export async function lookupPaper(id,signal,call=request){
+ let ids=[id];
+ const doi=doiPattern.test(id);
+ if(doi){
+  const r=JSON.parse(await call('esearch',{term:'"'+id+'"[doi]',retmode:'json',retmax:'4'},signal));
+  ids=r.esearchresult?.idlist;
+  if(!Array.isArray(ids)||!ids.length)return;
+ }
+ if(ids.some(x=>!/^[1-9]\d{0,8}$/.test(x)))throw Error('invalid_id');
+ const raw=await call('efetch',{id:ids.join(','),rettype:'medline',retmode:'text'},signal);
+ return medline(raw).find(p=>ids.includes(p.id)&&(!doi||p.doi?.toLowerCase()===id.toLowerCase()));
 }
 let gate=Promise.resolve(),last=0;
 export async function pubmedSnapshot(terms,call=request){
@@ -101,9 +198,101 @@ export async function searchPubmed({terms,years=5},signal){
 }
 export const literatureParams=Type.Object({
   terms:Type.Array(Type.String({enum:Object.keys(vocabulary)}),{minItems:1,maxItems:3}),
-  source:Type.Optional(Type.String({enum:['PubMed','Europe PMC','OpenAlex']})),
-  years:Type.Optional(Type.Integer({minimum:1,maximum:20}))
+  source:Type.Optional(Type.String({enum:['PubMed','Europe PMC','OpenAlex','PubMed Central','bioRxiv','arXiv','Firecrawl','Google Scholar']})),
+  years:Type.Optional(Type.Integer({minimum:1,maximum:100}))
 },{additionalProperties:false});
+
+const cleanMarkup=s=>String(s||'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
+const hasTerms=(terms,title,abstract)=>{
+  const words=' '+(title+' '+abstract).toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ';
+  return terms.every(t=>vocabulary[t].some(w=>words.includes(' '+w.toLowerCase()+' ')));
+};
+async function fetchEuropePmc(query,pageSize,signal,get){
+  const url=new URL('https://www.ebi.ac.uk/europepmc/webservices/rest/search');
+  url.search=new URLSearchParams({query,resultType:'core',format:'json',pageSize:String(pageSize)});
+  const response=await get(url,{redirect:'error',signal:AbortSignal.any([AbortSignal.timeout(12000),...(signal?[signal]:[])])});
+  if(!response.ok)throw Error('epmc_unavailable');
+  const data=await response.json();
+  if(!Array.isArray(data.resultList?.result))throw Error('epmc_unavailable');
+  return data.resultList.result;
+}
+function dateWindow(terms,years){
+  const today=new Date();
+  queryFor(terms,years,today);
+  const from=new Date(today);
+  from.setUTCFullYear(from.getUTCFullYear()-years);
+  return {from:from.toISOString().slice(0,10),to:today.toISOString().slice(0,10)};
+}
+
+export async function pmcSearch({terms,years=5},signal,get=fetch){
+  const {from,to}=dateWindow(terms,years);
+  const query=terms.map(t=>'('+vocabulary[t].map(w=>'TITLE_ABS:"'+w+'"').join(' OR ')+')').join(' AND ')+
+    ' AND FIRST_PDATE:['+from+' TO '+to+'] AND HAS_ABSTRACT:Y AND IN_PMC:Y NOT PUB_TYPE:"Retracted Publication"';
+  const rows=await fetchEuropePmc(query,8,signal,get);
+  return rows.flatMap(r=>{
+    const types=r.pubTypeList?.pubType||[];
+    if(!topicFit(r)||!/^PMC\d+$/.test(r.pmcid||'')||!r.title||!r.abstractText||
+      /retract|preprint|expression of concern/i.test([r.title,...types].join(' ')))return [];
+    const title=cleanMarkup(r.title),abstract=cleanMarkup(r.abstractText);
+    if(!hasTerms(terms,title,abstract))return [];
+    return [{pmcid:r.isOpenAccess==='Y'?r.pmcid:undefined,id:String(r.pmid||r.pmcid),title,doi:r.doi,date:r.firstPublicationDate,types,
+      journal:r.journalInfo?.journal?.title,abstract:abstract.slice(0,2200),truncated:abstract.length>2200,
+      url:'https://pmc.ncbi.nlm.nih.gov/articles/'+r.pmcid+'/'}];
+  }).slice(0,4);
+}
+
+export async function bioRxiv({terms,years=5},signal,get=fetch){
+  const {from,to}=dateWindow(terms,years);
+  const query=terms.map(t=>'('+vocabulary[t].map(w=>'TITLE_ABS:"'+w+'"').join(' OR ')+')').join(' AND ')+
+    ' AND FIRST_PDATE:['+from+' TO '+to+'] AND HAS_ABSTRACT:Y AND SRC:PPR AND PUBLISHER:"bioRxiv" NOT PUB_TYPE:"Retracted Publication"';
+  const rows=await fetchEuropePmc(query,8,signal,get);
+  return rows.flatMap(r=>{
+    const types=r.pubTypeList?.pubType||[];
+    const publisher=r.bookOrReportDetails?.publisher;
+    if(!topicFit(r)||r.source!=='PPR'||!/^PPR\d+$/.test(r.id||'')||!r.title||!r.abstractText||
+      (publisher&&!/biorxiv/i.test(publisher))||
+      /retract|expression of concern/i.test([r.title,...types].join(' ')))return [];
+    const title=cleanMarkup(r.title),abstract=cleanMarkup(r.abstractText);
+    if(!hasTerms(terms,title,abstract))return [];
+    const doi=r.doi&&doiPattern.test(r.doi)?r.doi:undefined;
+    return [{id:r.id,title,doi,date:r.firstPublicationDate,preprint:true,types:['Preprint','bioRxiv'],
+      journal:'bioRxiv（预印本）',abstract:abstract.slice(0,2200),truncated:abstract.length>2200,
+      url:doi?'https://doi.org/'+doi:'https://europepmc.org/article/PPR/'+r.id}];
+  }).slice(0,4);
+}
+
+export async function arxivSearch({terms,years=5},signal,get=fetch){
+  const {from}=dateWindow(terms,years);
+  const url=new URL('https://export.arxiv.org/api/query');
+  url.search=new URLSearchParams({
+    search_query:terms.map(t=>'('+vocabulary[t].map(w=>'all:"'+w+'"').join(' OR ')+')').join(' AND '),
+    start:'0',max_results:'8',sortBy:'relevance'
+  });
+  const response=await get(url,{redirect:'error',signal:AbortSignal.any([AbortSignal.timeout(12000),...(signal?[signal]:[])])});
+  if(!response.ok)throw Error('arxiv_unavailable');
+  const xml=await response.text();
+  const cheerio=await import('cheerio');
+  const $=cheerio.load(xml,{xmlMode:true});
+  const results=[];
+  $('feed > entry').each((_,entry)=>{
+    if(results.length>=4)return;
+    const node=$(entry);
+    const rawId=cleanMarkup(node.children('id').first().text());
+    const shortId=rawId.match(/arxiv\.org\/abs\/([\w.-]+(?:\/\d+)?)/i)?.[1];
+    const title=cleanMarkup(node.children('title').first().text());
+    const abstract=cleanMarkup(node.children('summary').first().text());
+    const date=cleanMarkup(node.children('published').first().text()||node.children('updated').first().text()).slice(0,10);
+    if(!shortId||!title||!abstract||!topicFit({title})||/retract|withdrawn|expression of concern/i.test(title))return;
+    if(date&&date<from)return;
+    if(!hasTerms(terms,title,abstract))return;
+    const rawDoi=cleanMarkup(node.children().filter((_,c)=>c.tagName==='arxiv:doi').first().text());
+    const doi=rawDoi&&doiPattern.test(rawDoi)?rawDoi:undefined;
+    results.push({id:'arXiv:'+shortId,title,doi,date,preprint:true,types:['Preprint','arXiv'],
+      journal:'arXiv（预印本）',abstract:abstract.slice(0,2200),truncated:abstract.length>2200,
+      url:'https://arxiv.org/abs/'+shortId});
+  });
+  return results;
+}
 
 export async function europePMC({terms,years=5,batch=false,since,coverage},signal,get=fetch){
   const today=new Date();
@@ -140,7 +329,7 @@ export async function europePMC({terms,years=5,batch=false,since,coverage},signa
     const words=(' '+clean(r.title+' '+r.abstractText).toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ');
     if(!terms.every(t=>vocabulary[t].some(w=>words.includes(' '+w.toLowerCase()+' '))))return [];
     return [{pmcid:r.isOpenAccess==="Y"?r.pmcid:undefined,id:String(r.pmid||r.id),title:clean(r.title),doi:r.doi,date:r.firstPublicationDate,types,
-      journal:r.journalInfo?.journal?.title,abstract:clean(r.abstractText).slice(0,2200),
+      journal:r.journalInfo?.journal?.title,abstract:clean(r.abstractText).slice(0,2200),truncated:clean(r.abstractText).length>2200,
       url:'https://europepmc.org/article/'+r.source+'/'+r.id}];
   }).slice(0,batch?Infinity:4);
 }
@@ -188,6 +377,6 @@ export async function openAlex({terms,years=5,batch=false,since,coverage},signal
   const text=' '+(r.title+' '+abstract).toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ';
   if(!abstract||!terms.every(t=>vocabulary[t].some(w=>text.includes(' '+w.toLowerCase()+' '))))return [];
   return [{pmcid:r.ids?.pmcid?.match(/PMC\d+/)?.[0],id:r.ids?.pmid?.match(/\/(\d+)\/?$/)?.[1]||r.id.split('/').pop(),url:r.id,
-    doi:r.doi?.replace(/^https?:\/\/doi\.org\//i,''),title:r.title,date:r.publication_date,types:[r.type],abstract}];
+    doi:r.doi?.replace(/^https?:\/\/doi\.org\//i,''),title:r.title,date:r.publication_date,types:[r.type],abstract,truncated:words.length>=640||abstract.length>=2200}];
  }).slice(0,batch?Infinity:4);
 }

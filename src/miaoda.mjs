@@ -131,7 +131,7 @@ function detectMime(buffer){
  if(buffer?.slice(0,3).toString()==='GIF')return ['image/gif','.gif'];
  return ['image/png','.png'];
 }
-export async function publishWork({task,demo,scene,outputs=[],dynamic=false,brief='',useDocs=[],qa='',cover,title,summary,experimentPlan,references,sourceType='bot',config,fetcher=fetch,loadConfig=miaodaConfig}){
+export async function publishWork({task,demo,scene,outputs=[],dynamic=false,brief='',useDocs=[],qa='',cover,title,summary,experimentPlan,references,sourceType='bot',config,fetcher=fetch,loadConfig=miaodaConfig,beforeCreate}){
  const cfg=config??await loadConfig();
  if(!cfg)return {skipped:true};
  const slug=cleanName(task||demo||'work-'+Date.now(),'work');
@@ -157,6 +157,7 @@ export async function publishWork({task,demo,scene,outputs=[],dynamic=false,brie
  const workTitle=cleanText(title||(dynamic&&scene?.title?scene.title:brief.slice(0,48))||'达尔肤可视化演示',120);
  const workSummary=cleanText(summary||(dynamic&&scene?[scene.before&&scene.after?scene.before+' → '+scene.after:'',scene.note].filter(Boolean).join('。'):brief),1800);
  const refs=Array.isArray(references)&&references.length?references:formatReferences(useDocs);
+ beforeCreate?.();
  const created=await createWork({
   sourceIdeaId:demo||'',
   title:workTitle,

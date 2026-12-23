@@ -24,7 +24,7 @@ export function dpapi(value,decrypt){
       join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe')
     ].find(p=>p && existsSync(p));
     const child=execFile(exe,['-NoProfile','-NonInteractive','-Command',script],
-      {windowsHide:true,timeout:12000,maxBuffer:4*1024*1024},(e,out)=>{
+      {windowsHide:true,timeout:value.length>1024*1024?45000:12000,maxBuffer:Math.max(4*1024*1024,2*value.length)},(e,out)=>{
         if(e || !out.trim()) return reject(new Error('session_crypto'));
         resolve(Buffer.from(out.trim(),'base64'));
       });

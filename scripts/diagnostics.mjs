@@ -17,3 +17,12 @@ function summary(key){
 summary('first');summary('total');
 const recent=rows.slice(-5).filter(x=>x.status.includes('pi_network'));
 if(recent.length>=2)console.warn('最近五次中出现多次模型网络故障，建议检查网络。');
+
+const steps=list.flatMap(r=>r.steps||[]);
+function cacheStats(label,items){
+ const sum=k=>items.reduce((n,x)=>n+(x[k]||0),0);
+ const read=sum('read'),input=sum('input'),write=sum('write'),total=read+input+write;
+ return {label,calls:items.reduce((n,x)=>n+(x.calls??1),0),input,read,write,ratio:total?(100*read/total).toFixed(1)+'%':'暂无样本'};
+}
+console.table([cacheStats('旧日志（未记写入量）',list.filter(x=>!x.steps&&x.counts.model_calls).map(({counts:c})=>({calls:c.model_calls,input:c.input_tokens,read:c.cache_read}))),
+ ...[true,false].map(first=>cacheStats(first?'Pi 首次调用':'Pi 后续调用',steps.filter(s=>s.first===first))),cacheStats('新版合计',steps)]);

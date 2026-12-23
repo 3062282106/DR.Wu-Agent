@@ -25,9 +25,9 @@ export async function retryReply(reply,request,wait=ms=>new Promise(r=>setTimeou
   }
 }
 const menuText={
-  dw_topics:'想做哪个产品或功效？告诉我产品、受众或渠道就能开始。比如「给抛光水想三个适合小红书的实拍方向」。也可以说「看看灵感库」。',
-  dw_research:'直接告诉我想查什么。比如「查一下近五年杏仁酸与粉刺的人体研究」或「搜一下 IFSCC 2026 的公开资料」。联网搜索请只提供公开关键词。',
-  dw_demo:'已有方向可以直接说「就第二个，做个预演」。也可以直接描述画面，比如「做一个可以拖动的水滴铺展过程」。我会根据画面选择静态图或交互演示。'
+  dw_topics:'直接提出科学问题或待验证的想法。例如「同一部位皮肤反光变强，能否说明表面更平整？如何区分这两种现象？」',
+  dw_research:'可发主题、PMID 或 DOI。例如「查近五年杏仁酸与粉刺的人体研究，比较研究设计、对照和终点」。',
+  dw_demo:'可直接描述想解释的结构或过程，例如「画一张角质层结构剖面示意」或「做一个能拖动观察的液滴铺展动效」。'
 };
 import {traceRequest} from './performance.mjs';
 export function replyParts(text,limit=14000){

@@ -7,6 +7,10 @@ export function tick(key,n=1){
  const trace=traces.getStore();
  if(trace && /^[a-z_]{2,40}$/.test(key))trace.counts[key]=(trace.counts[key]||0)+n;
 }
+export function recordStep(u,ms,first){
+ const t=traces.getStore();
+ if(t&&u)(t.steps??=[]).push({first,ms:Math.round(ms),input:u.input||0,read:u.cacheRead||0,write:u.cacheWrite||0,output:u.output||0});
+}
 export function stage(key){
  const trace=traces.getStore();
  if(trace && /^[a-z_]{2,40}$/.test(key))trace.ms[key]??=Math.round(performance.now()-trace.start);

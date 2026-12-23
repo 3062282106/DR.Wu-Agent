@@ -11,6 +11,20 @@ const renderer=new T.WebGLRenderer({canvas,antialias:true,preserveDrawingBuffer:
 renderer.setPixelRatio(Math.min(2,devicePixelRatio));
 renderer.shadowMap.enabled=true;
 renderer.shadowMap.type=T.PCFSoftShadowMap;
+const coats=data.coats||[],panes=coats.length||1;
+for(const coat of coats){
+ const label=document.createElement('span');
+ label.textContent=coat.label;$('#panels').append(label);
+}
+const subject=data.objects.length===1?data.objects[0]:null;
+const surfaceView=subject?.finish==='skin'&&['field','pore','surface'].includes(subject.shape)&&
+ !subject.rotate.some(Boolean)&&!data.orbitDegrees&&!data.sweep&&data.camera[1]>0&&
+ subject.at.every((x,i)=>x===subject.to[i])&&subject.size.every((x,i)=>x===subject.endSize[i]);
+const segments=subject?.shape==='field'?128:68;
+if(surfaceView&&!subject.endFormula&&!subject.formula?.split(/\s+/).includes('t')){
+ renderer.shadowMap.autoUpdate=false;
+ renderer.shadowMap.needsUpdate=true;
+}
 const scene=new T.Scene(),camera=new T.OrthographicCamera(-5,5,3,-3,.01,100);
 const backdrop=document.createElement('canvas');backdrop.width=backdrop.height=512;
 const ctx=backdrop.getContext('2d'),gradient=ctx.createRadialGradient(250,195,20,250,195,365);
@@ -23,18 +37,24 @@ const bump=new T.DataTexture(grain,512,512,T.RedFormat);
 bump.wrapS=bump.wrapT=T.RepeatWrapping;bump.repeat.set(2,2);bump.needsUpdate=true;
 const soft=new T.DirectionalLight(0xe5f5ff,.38);soft.position.set(4,1,6);scene.add(soft);
 const rim=new T.DirectionalLight(0xd4faff,1.2);rim.position.set(2,3,-4);scene.add(rim);
+if(surfaceView){
+ rim.color.set(0xffece1);rim.intensity=.69;rim.position.set(2,3,-6);
+ soft.intensity=.27;
+}
 const env=new T.PMREMGenerator(renderer);
 scene.environment=env.fromScene(new RoomEnvironment(),.04).texture;
 scene.environmentIntensity=.36;
 const lamp=new T.DirectionalLight(0xfff3e6,1.65);
-lamp.position.set(-3,7,4);lamp.castShadow=true;
+if(surfaceView){lamp.position.set(-6,4,-2);lamp.intensity=1.94;}
+else lamp.position.set(-3,7,4);
+lamp.castShadow=true;
 lamp.shadow.mapSize.set(2048,2048);lamp.shadow.normalBias=.009;
 lamp.shadow.bias=-.00012;
 Object.assign(lamp.shadow.camera,{left:-9,right:9,top:9,bottom:-9});
 lamp.shadow.camera.updateProjectionMatrix();
 scene.add(lamp,new T.HemisphereLight(0xf9ffff,0xaf9588,.43));
 function geometry(k){
- if(k==='field'){const g=new T.BoxGeometry(1,1,1,54,1,54);return g;}
+ if(k==='field'){const g=new T.BoxGeometry(1,1,1,segments,1,segments);return g;}
  if(k==='cap')return new T.LatheGeometry(Array.from({length:41},(_,i)=>new T.Vector2(i/40,1-i/40)),80);
  if(k==='slab')return new RoundedBoxGeometry(1,1,1,5,.045);
  if(k==='sphere')return new T.SphereGeometry(.5,64,48);
@@ -120,7 +140,9 @@ function dropMaterial(o){
 // Reflect a finite strip light in the surface normal. Broader lobes lose peak intensity.
 const lightPosition={value:0},lightWidth={value:1},lightCenter={value:new T.Vector3()};
 function stripLight(material){
+ const apply=material.onBeforeCompile;
  material.onBeforeCompile=shader=>{
+  apply(shader);
   Object.assign(shader.uniforms,{stripOffset:lightPosition,stripScale:lightWidth,stripCenter:lightCenter});
   shader.vertexShader='varying vec3 labPosition;\n'+shader.vertexShader.replace('#include <project_vertex>',
     '#include <project_vertex>\nlabPosition=(modelMatrix*vec4(transformed,1.)).xyz;');
@@ -145,17 +167,30 @@ function skinMaterial(m){
  if(!skin){
   const maps=replicaMaps(768);
   const diffuse=new T.DataTexture(maps.color,768,768);
-  const relief=new T.DataTexture(maps.height,768,768,T.RedFormat);
+  const normal=new T.DataTexture(maps.normal,768,768);
+  const finish=new T.DataTexture(maps.surface,768,768);
   diffuse.colorSpace=T.SRGBColorSpace;
-  for(const tex of [diffuse,relief]){
+  for(const tex of [diffuse,normal,finish]){
    tex.wrapS=tex.wrapT=T.RepeatWrapping;
    tex.generateMipmaps=true;tex.minFilter=T.LinearMipmapLinearFilter;tex.magFilter=T.LinearFilter;
    tex.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());tex.needsUpdate=true;
   }
-  skin={diffuse,relief};
+  skin={diffuse,normal,finish};
  }
- m.map=skin.diffuse;m.bumpMap=skin.relief;m.bumpScale=.045;
- m.clearcoat=.12;m.clearcoatRoughness=.48;
+ m.map=skin.diffuse;m.normalMap=skin.normal;m.roughnessMap=skin.finish;
+ m.clearcoat=0;m.ior=1.4;m.specularIntensity=.62;
+ // Keep detail in creases under the broad studio fill. Use directional microshadows
+ // without darkening the entire specimen or baking light into its albedo.
+ m.onBeforeCompile=shader=>{
+  shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+    vec3 halfway=normalize(mat3(viewMatrix)*normalize(vec3(-.63,.61,-.48))+vec3(0.,0.,1.));
+    float hollow=1.-smoothstep(.29,.60,texture2D(roughnessMap,vRoughnessMapUv).r);
+    float glint=max(0.,dot(normal,halfway));
+    outgoingLight*=1.-.16*hollow;
+    outgoingLight+=vec3(1.,.93,.83)*.035*pow(glint,48.)*(1.-roughnessFactor);
+    #include <opaque_fragment>`);
+ };
+ if(m.normalScale)m.normalScale.set(1.65,1.65);
 }
 function footprint(){
  const disk=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
@@ -172,10 +207,43 @@ function footprint(){
  }));
  disk.rotation.x=-Math.PI/2;scene.add(disk);return disk;
 }
+// Pigment, breakup and pooling share the substrate UVs, even when rotated or scrubbed.
+const layer={coatColor:{value:new T.Color()},properties:{value:new T.Vector4()},pass:{value:0}};
+function coating(material){
+ const base=material.onBeforeCompile;
+ material.onBeforeCompile=shader=>{
+  base(shader);
+  Object.assign(shader.uniforms,layer);
+  shader.vertexShader='varying float altitude;\n'+shader.vertexShader.replace('#include <project_vertex>',
+   '#include <project_vertex>\naltitude=position.y;');
+  shader.fragmentShader='varying float altitude;uniform vec3 coatColor;uniform vec4 properties;uniform float pass;\n'+
+   shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
+    #include <roughnessmap_fragment>
+    vec3 substrate=texture2D(roughnessMap,vRoughnessMapUv).rgb;
+    float pit=1.-smoothstep(.32,.63,substrate.r);
+    float groove=1.-smoothstep(-.48,-.02,altitude);
+    float well=clamp(.8*pit+.84*groove,0.,1.);
+    float grit=texture2D(roughnessMap,vRoughnessMapUv*3.53).b-.5;
+    float cloud=substrate.b+.25*grit;
+    float sweep=1.-smoothstep(-.025,.025,vMapUv.x+.06*cloud+.12*pow(abs(vMapUv.y-.5),2.)-mix(-.12,1.23,pass));
+    float breaks=smoothstep(.47,.68,cloud+.07*pit);
+    float deposition=mix(1.,.15+1.65*well,properties.z);
+    float cover=sweep*clamp(properties.x*deposition*(1.-.96*properties.y*breaks),0.,1.);
+    vec3 powder=coatColor*(.87+.44*grit+.21*(substrate.r-.5))
+      +diffuseColor.rgb*.08;
+    cover=clamp(cover*(.94+.53*grit),0.,1.);
+    diffuseColor.rgb=mix(diffuseColor.rgb,powder,cover);
+    roughnessFactor=mix(roughnessFactor,properties.w,cover);`)
+   .replace('#include <normal_fragment_maps>',`
+    vec3 baseNormal=normal;
+    #include <normal_fragment_maps>
+    normal=normalize(mix(normal,baseNormal,cover*.19));`);
+ };
+}
 const tags=[];let profiling=false;
 const objects=data.objects.map(o=>{
  const water=o.finish==='water'||o.shape==='cap';
- const material=o.shape==="cap"?dropMaterial(o):new T.MeshPhysicalMaterial({color:o.color,vertexColors:o.shape==='pore',roughness:water?.035:o.finish==='skin'?.52:o.finish==='matte'?.72:.23,
+ const material=o.shape==="cap"?dropMaterial(o):new T.MeshPhysicalMaterial({color:o.color,vertexColors:o.shape==='pore',roughness:water?.035:o.finish==='skin'?.56:o.finish==='matte'?.72:.23,
   metalness:o.finish==='metal'?.86:0,clearcoat:water?1:0,transmission:water?.88:0,ior:1.333,thickness:water?1.35:0,bumpMap:o.finish==="matte"?bump:null,bumpScale:.06,side:water?T.FrontSide:T.DoubleSide});
  if(o.finish==='skin'&&!water)skinMaterial(material);
  const contact=o.shape==='cap'&&!o.rotate.some(Boolean)&&data.objects.some(k=>k.shape==='slab'&&Math.abs(k.at[1]+k.size[1]/2-o.at[1])<.005&&o.at[1]===o.to[1])?footprint():null;
@@ -184,7 +252,16 @@ const objects=data.objects.map(o=>{
   material.roughness=roughness;
   if(data.sweep||o.endRoughness!=null||o.roughness!=null)stripLight(material);
  }
+ if(coats.length)coating(material);
  const mesh=new T.Mesh(geometry(o.shape),material);
+ let edge;
+ if(o.finish==='skin'&&['field','surface','pore','wave'].includes(o.shape)){
+  // The specimen cut faces do not carry the surface microstructure.
+  edge=new T.MeshStandardMaterial({color:o.color,roughness:.93,side:T.DoubleSide});
+  edge.color.multiplyScalar(.63);
+  mesh.material=[edge,material];
+  for(const g of mesh.geometry.groups)g.materialIndex=g.materialIndex===2?1:0;
+ }
  if(o.finish==='matte' && !water){
   if(!texture){
   const tex=document.createElement('canvas');tex.width=tex.height=512;
@@ -211,25 +288,40 @@ const objects=data.objects.map(o=>{
   material.color.set(0xffffff);
   mesh.geometry.setAttribute('color',new T.BufferAttribute(new Float32Array(mesh.geometry.attributes.position.count*3),3));
  }
- const dynamicField=end||f&&o.formula.trim().split(/\s+/).includes('t');
+ const varies=expr=>expr?.trim().split(/\s+/).includes('t');
+ const dynamicField=Boolean(end||varies(o.formula));
  let scan;
  if(f&&o.profile&&!profiling){
   profiling=true;
   $('#profile').hidden=false;
-  scan=new T.Line(new T.BufferGeometry().setAttribute('position',new T.BufferAttribute(new Float32Array(55*3),3)),new T.LineBasicMaterial({color:0xffca69,depthTest:false,toneMapped:false}));
+  scan=new T.Line(new T.BufferGeometry().setAttribute('position',new T.BufferAttribute(new Float32Array((segments+1)*3),3)),new T.LineBasicMaterial({color:0xffca69,depthTest:false,toneMapped:false}));
   scan.renderOrder=999;scan.frustumCulled=false;mesh.add(scan);
   if(dynamicField){
    const initPts=[];
-   for(let i=0;i<=54;i++){const x=i/54-.5;initPts.push((i*600/54)+','+(27-24*f(2*x,0,0)));}
+   for(let i=0;i<=segments;i++){const x=i/segments-.5;initPts.push((i*600/segments)+','+(27-24*f(2*x,0,0)));}
    $('#initial').setAttribute('points',initPts.join(' '));
   }
  }
  const p=mesh.geometry.attributes.position;
  let built=false;
- const top=f?Array.from({length:p.count},(_,i)=>p.getY(i)>0):[];
+ // Evaluate time-independent expressions only once, including both morph endpoints.
+ const top=[],fromY=[],toY=[],weights=[];
+ if(f)for(let i=0;i<p.count;i++){
+  if(p.getY(i)<0){p.setY(i,-1.02);continue}
+  top.push(i);
+ }
+ const cachedShape=f&&!varies(o.formula)&&!varies(o.endFormula);
+ for(const i of top){
+  const x=2*p.getX(i),z=2*p.getZ(i);
+  if(cachedShape){
+   const a=base(x,z,0);
+   fromY[i]=a;toY[i]=end?end(x,z,0):a;
+  }
+  if(mask&&!dynamicMask)weights[i]=Math.max(0,mask(x,z,0));
+ }
  mesh.rotation.set(...o.rotate.map(T.MathUtils.degToRad));
  mesh.castShadow=!water;mesh.receiveShadow=true;scene.add(mesh);
- if(o.tag&&tags.length<3){
+ if(panes===1&&o.tag&&tags.length<3){
   const el=document.createElement('span');el.textContent=o.tag;$('#tags').append(el);tags.push({mesh,el});
  }
  return t=>{
@@ -239,25 +331,29 @@ const objects=data.objects.map(o=>{
    const phase=t*t*(3-2*t);
    if(mask&&material.color){
     const colors=mesh.geometry.attributes.color;
-    for(let i=0;i<p.count;i++){
-     const w=Math.max(0,mask(2*p.getX(i),2*p.getZ(i),t));
+    for(const i of top){
+     const w=dynamicMask?Math.max(0,mask(2*p.getX(i),2*p.getZ(i),t)):weights[i];
      temp.lerpColors(initial,tint,dynamicMask?w:phase*w);
      colors.setXYZ(i,temp.r,temp.g,temp.b);
     }
     colors.needsUpdate=true;
-   }else (material.color??material.uniforms.tint.value).lerpColors(initial,tint,phase);
+   }else{
+    (material.color??material.uniforms.tint.value).lerpColors(initial,tint,phase);
+    if(edge)edge.color.copy(material.color).multiplyScalar(.63);
+   }
   }
   if(scan){
    const z=dynamicField?0:t-.5,attr=scan.geometry.attributes.position,pts=[];
-   for(let i=0;i<=54;i++){
-    const x=i/54-.5,y=f(2*x,2*z,t);
-    attr.setXYZ(i,x,y+.005,z);pts.push((i*600/54)+','+(27-24*y));
+   for(let i=0;i<=segments;i++){
+    const x=i/segments-.5,y=f(2*x,2*z,t);
+    attr.setXYZ(i,x,y+.005,z);pts.push((i*600/segments)+','+(27-24*y));
    }
    attr.needsUpdate=true;$('#current').setAttribute('points',pts.join(' '));
   }
   if(f&&(!built||dynamicField)){
    built=true;
-   for(let i=0;i<p.count;i++)p.setY(i,top[i]?f(p.getX(i)*2,p.getZ(i)*2,t):-1.02);
+   const phase=t*t*(3-2*t);
+   for(const i of top)p.setY(i,cachedShape?T.MathUtils.lerp(fromY[i],toY[i],phase):f(p.getX(i)*2,p.getZ(i)*2,t));
    p.needsUpdate=true;mesh.geometry.computeVertexNormals();mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();
   }
   if(o.shape==='cap'){
@@ -293,7 +389,7 @@ if(data.sweep){
 const controls=new OrbitControls(camera,canvas);controls.target.copy(c);controls.enablePan=false;
 const macro=$('#macro');
 const caps=data.objects.filter(o=>o.shape==='cap');
-const autoClose=caps.length===1&&data.objects.length===2&&!caps[0].rotate.some(Boolean)&&data.objects.some(o=>o.shape==='slab'&&o.finish==='skin');
+const autoClose=surfaceView||caps.length===1&&data.objects.length===2&&!caps[0].rotate.some(Boolean)&&data.objects.some(o=>o.shape==='slab'&&o.finish==='skin');
 // Fit the whole trajectory, including the arc above the equator for tall drops.
 function projectedExtent(o){
  const extent=new T.Vector2();
@@ -315,10 +411,23 @@ function projectedExtent(o){
  }
  return extent;
 }
-const extent=autoClose?projectedExtent(caps[0]):null;
-let closeUp=autoClose;
+const extent=autoClose&&!surfaceView?projectedExtent(caps[0]):null;
+const defaultClose=autoClose&&data.framing!=='full'&&(!surfaceView||data.framing==='macro'||
+  (subject.shape==='field'&&!subject.tag&&(!subject.profile||subject.endFormula||subject.formula.split(/\s+/).includes('t'))));
+let closeUp=defaultClose;
+const target=surfaceView?new T.Vector3(...subject.at):c;
 function focus(){
- camera.zoom=closeUp?Math.max(1,Math.min(5,.82*camera.right/extent.x,.82*camera.top/extent.y)):1;
+ if(surfaceView){
+  camera.position.sub(controls.target);
+  controls.target.copy(closeUp?target:c);
+  camera.position.add(controls.target);
+  const eye=camera.position.clone().sub(controls.target).normalize();
+  const x=Math.abs(eye.x),z=Math.abs(eye.z),y=Math.max(.1,Math.abs(eye.y)),h=Math.hypot(x,z)||1;
+  const a=x+z===0?1:z/h,b=x/h;
+  const fill=Math.max((camera.right*a+camera.top*b/y)*2/dim.x,(camera.right*b+camera.top*a/y)*2/dim.z);
+  camera.zoom=closeUp?Math.min(5,fill*1.09):1;
+  controls.update();
+ }else camera.zoom=closeUp?Math.max(1,Math.min(5,.82*camera.right/extent.x,.82*camera.top/extent.y)):1;
  camera.updateProjectionMatrix();
  macro.textContent=closeUp?'全景':'微距';
 }
@@ -326,7 +435,7 @@ macro.hidden=!autoClose;
 macro.onclick=()=>{closeUp=!closeUp;focus();dirty=true};
 controls.minZoom=.4;controls.maxZoom=5;controls.update();controls.saveState();
 function fit(){
- const w=canvas.clientWidth,h=canvas.clientHeight,r=w/h;
+ const w=canvas.clientWidth,h=canvas.clientHeight,r=w/h/panes;
  const v=Math.max(...[new T.Vector3(1,0,0),new T.Vector3(0,1,0)].map((a,i)=>{
   a.applyQuaternion(camera.quaternion);return (Math.abs(a.x)*dim.x+Math.abs(a.y)*dim.y+Math.abs(a.z)*dim.z)/(i?1:r);
  }),.25)*.60;
@@ -337,9 +446,22 @@ function fit(){
 fit();new ResizeObserver(()=>{fit();dirty=true}).observe(canvas);
 const duration=8500;let playing=true,start=null,dirty=true;controls.addEventListener("change",()=>dirty=true);
 function toggle(b){playing=b;play.textContent=b?'暂停':+range.value===1000?'重播':'播放';}
+let comparing=false,resume=false;
+const compare=$('#compare');
+function compareFrame(hold){
+ if(hold===comparing)return;
+ comparing=hold;dirty=true;
+ if(hold){resume=playing;toggle(false)}
+ else if(resume){start=null;toggle(true)}
+}
+compare.onpointerdown=e=>{compare.setPointerCapture(e.pointerId);compareFrame(true)};
+compare.onlostpointercapture=compare.onpointercancel=()=>compareFrame(false);
+compare.onkeydown=e=>{if([' ','Enter'].includes(e.key)){e.preventDefault();compareFrame(true)}};
+compare.onkeyup=compare.onblur=()=>compareFrame(false);
+window.addEventListener('blur',()=>compareFrame(false));
 range.oninput=()=>{dirty=true;toggle(false)};
 play.onclick=()=>{if(!playing&&+range.value===1000)range.value=0;start=null;dirty=true;toggle(!playing)};
-$('#reset').onclick=()=>{dirty=true;controls.reset();closeUp=autoClose;if(autoClose)focus();range.value=0;toggle(false)};
+$('#reset').onclick=()=>{dirty=true;controls.reset();closeUp=defaultClose;if(autoClose)focus();range.value=0;toggle(false)};
 const initialEye=camera.position.clone().sub(c),axis=new T.Vector3(0,1,0);
 let manual=false;
 controls.addEventListener('start',()=>{manual=true});
@@ -350,7 +472,7 @@ function render(now){
   range.value=Math.min(1000,Math.floor((now-start)*1000/duration));
   if(+range.value>=1000){dirty=true;toggle(false)}
  }
- if(playing||dirty){const t=range.value/1000;
+ if(playing||dirty){const t=comparing?0:range.value/1000;
   objects.forEach(f=>f(t));
   if(data.orbitDegrees&&!manual){
    camera.position.copy(initialEye).applyAxisAngle(axis,T.MathUtils.degToRad(data.orbitDegrees)*t).add(c);
@@ -359,9 +481,25 @@ function render(now){
   const direction=camera.position.clone().sub(c).normalize();
   const scale=1.25/Math.max(.04,direction.y);
   lightPosition.value=-(direction.x*(-.22)+direction.z*.975)*scale+(data.sweep?(t-.5)*.72:0);
-  renderer.render(scene,camera);
+  if(!coats.length)renderer.render(scene,camera);
+  else{
+   const {clientWidth:w,clientHeight:h}=canvas;
+   layer.pass.value=t;
+   renderer.clear();
+   renderer.setScissorTest(true);
+   for(const [i,coat] of coats.entries()){
+    const x=Math.round(i*w/panes),width=Math.round((i+1)*w/panes)-x;
+    renderer.setViewport(x,0,width,h);
+    renderer.setScissor(x+(i?1:0),0,width-(i?1:0),h);
+    layer.coatColor.value.set(coat.tint);
+    layer.properties.value.set(coat.amount,coat.gaps,coat.pooling,coat.roughness);
+    renderer.render(scene,camera);
+   }
+   renderer.setScissorTest(false);
+   renderer.setViewport(0,0,w,h);
+  }
   const cue=data.cues?.filter(x=>x.at<=t).at(-1)?.text;
-  $('#cue').textContent=(t===1?'结束':'观察')+'　'+(cue||(t===1?data.after:data.before+' → '+data.after));
+  $('#cue').textContent=comparing?'初始状态　松开返回当前画面':(t===1?'结束':'观察')+'　'+(cue||(t===1?data.after:data.before+' → '+data.after));
   const boxes=[];
   for(const {mesh,el} of tags){
    const pos=mesh.position.clone().project(camera);

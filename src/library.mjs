@@ -85,10 +85,10 @@ export function library({api=feishuBase,dir=home,config=libraryConfig(dir)}={}){
     rmSync(path,{force:true});
     return true;
   }
-  async function mark(owner,ref){
+  async function mark(owner,ref,task){
     const path=pendingPath(owner);
     if(existsSync(path)) throw Error('pending_sync');
-    const stamp=new Date().toISOString(),demo='DW-'+randomUUID().slice(0,12);
+    const stamp=new Date().toISOString(),demo=task||'DW-'+randomUUID().slice(0,12);
     const tmp=path+'.tmp';
     writeFileSync(tmp,JSON.stringify({id:ref.id,signature:ref.signature,stamp,demo,scope}),{mode:0o600});
     renameSync(tmp,path);
@@ -106,5 +106,5 @@ export function renderIdeas(ideas){
   return ideas.map((idea,i)=>{
     const [name,...rest]=idea.brief.split('\n');
     return (i+1)+'. '+name.replace(/^创意标题 /,'').slice(0,60)+'\n'+rest.join(' · ').slice(0,240);
-  }).join('\n\n')+'\n\n直接说「就第一个」即可制作预览，也可以指定静态图或交互演示。生成成功后，对应创意将自动标为已使用。';
+  }).join('\n\n')+'\n\n说「给第一个做个演示」即可制作预览，也可以指定静态图或交互演示。生成成功后，对应创意将自动标为已使用。';
 }

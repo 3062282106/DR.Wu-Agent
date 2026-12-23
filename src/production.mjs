@@ -6,11 +6,12 @@ export async function renderSet({brief,context,question,preferences,dynamic,ask,
  const outputs=[],notes=new Set();
  const quick=/快速预览|跳过质检|免质检/.test(question);
  const playback=dynamic&&(quick||!/严格质检|深度复审|精审画面/.test(question));
- let scene,platePng;
+ let scene,platePng,cover;
+ const onCover=image=>{cover=image};
  for(let n=0;n<total;n++){
   let fix='';
   for(let attempt=0;attempt<2;attempt++){
-   let file;
+   let file;cover=undefined;
    const version=total>1?'第'+(n+1)+'/'+total+'张。只生成此张。'+(n?'保持观察目标，探索另一种取景和光线。':'突出最直接的表达。'):'';
    const input={brief:[brief,version,fix].filter(Boolean).join('\n'),context,preferences};
    if(!dynamic)progress?.stage((attempt?'按质检建议修订一次 · ':'')+'生成静态图 '+(n+1)+'/'+total);
@@ -38,7 +39,7 @@ export async function renderSet({brief,context,question,preferences,dynamic,ask,
    if(playback&&review){
     onReview?.();
     progress?.stage('4/4 本地试播，检查页面能否运行');
-    try{await (await import('./review.mjs')).frames(file,progress,true)}
+    try{await (await import('./review.mjs')).frames(file,progress,true,onCover)}
     catch(e){
      if(e.message==='render_error')throw Object.assign(Error('bad_scene'),{reason:'页面渲染异常'});
      notes.add(e.message==='still'?'抽样帧相似，请拖动进度条确认变化。':'本机未完成试播，请打开文件确认。');
@@ -48,7 +49,7 @@ export async function renderSet({brief,context,question,preferences,dynamic,ask,
     onReview?.();
     progress?.stage(dynamic?'离线渲染并核对场景变化':'检查画面和对照一致性');
     let critique;
-    try{critique=await review(file,brief,dynamic,undefined,progress);}
+    try{critique=await review(file,brief,dynamic,undefined,progress,onCover);}
     catch(e){
      if(e.message==='render_error')critique='页面渲染异常，请简化结构并检查参数。';
      else if(e.message==='still')critique='抽样画面相同，请确保主体存在清晰的可见变化。';
@@ -63,5 +64,5 @@ export async function renderSet({brief,context,question,preferences,dynamic,ask,
    outputs.push(file);break;
   }
  }
- return {scene,outputs,qa:!review?'未检查':notes.size?'检查异常':playback?'试播通过':quick?'未检查':'通过',notice:[...notes].join('')};
+ return {scene,outputs,cover,qa:!review?'未检查':notes.size?'检查异常':playback?'试播通过':quick?'未检查':'通过',notice:[...notes].join('')};
 }

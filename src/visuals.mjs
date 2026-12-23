@@ -47,7 +47,7 @@ export async function references(query,docs,dir=join(home,'visuals')){
    return checked.concat(index.items.map((x,i)=>{
     if(!x.view&&(x.screened||/文件夹|论坛|会议现场|活动现场|目录截图|聊天记录|二维码/.test(x.alt)))return {score:0};
     if(/柱状图|折线图|饼图|统计图/.test(x.view)&&!/实拍|微距|特写|照片|显微|图表|数据图/.test(query+' '+x.view))return {score:0};
-    const words=features([x.alt,x.view,x.heading].filter(Boolean).join(" "));
+    const words=features([x.alt,x.view,x.heading,...(x.methods||[])].filter(Boolean).join(" "));
     const score=[...keys].filter(k=>words.has(k)).length*(x.view?1.35:1);
     return {score,source:source.id,position:i+1,caption:(x.view?(x.viewSource==='preview'?'预览图构图记录 ':'原图构图记录 ')+x.view:'仅图片说明 '+(x.alt||x.heading||'')).replace(/https?:\/\/\S+|\d+(?:\.\d+)?%?/g,'…').slice(0,108),key:x.key};
    }));

@@ -5,6 +5,7 @@ import { get_encoding } from 'tiktoken';
 import { home } from './bridge.mjs';
 
 export const options={
+  视角:['基础科学','应用科学','临床科学','综合'],
   平台:['抖音','小红书','不限'],
   形式:['真人实拍','实验室','仪器','不限'],
   出镜:['不露脸','可露脸'],
@@ -27,28 +28,29 @@ export function preferences(openId,command,dir=join(home,'preferences')){
       const pair=entry.split(/[=＝]/);
       if(pair.length===2 && Object.hasOwn(options,pair[0]) && pair[1]==='清除'){delete clean[pair[0]];continue;}
       if(pair.length!==2 || !Object.hasOwn(allowedOptions,pair[0]) || !allowedOptions[pair[0]].includes(pair[1]))
-        return '没有保存。可设平台（抖音、小红书、不限）、形式（真人实拍、实验室、仪器、不限）、出镜（不露脸、可露脸）、数量（1 到 5）。示例 /偏好 平台=抖音 数量=3';
+        return '没有保存。可设视角（基础科学、应用科学、临床科学、综合）、形式（真人实拍、实验室、仪器、不限）、出镜（不露脸、可露脸）、数量（1 到 5）。示例 /偏好 形式=仪器 数量=3';
       clean[pair[0]]=pair[1];
     }
     mkdirSync(dir,{recursive:true});
     writeFileSync(file,JSON.stringify(clean),{mode:0o600});
   }
   return '本机保存的偏好\n'+(Object.entries(clean).map(([k,v])=>k+'='+v).join('，')||'暂无')+
-    '\n用 /偏好 平台=抖音 形式=仪器 数量=3 修改，用 /偏好 清空 删除。当前问题的要求优先。';
+    '\n用 /偏好 形式=仪器 数量=3 修改，用 /偏好 清空 删除。当前问题的要求优先。';
 }
 // Only a direct, explicit statement of a lasting preference can trigger a write.
 // The model has no tool for this. Quoted examples, documents and one-off requests are excluded.
 export function preferenceIntent(text){
   if(/^(?:请)?(?:清空|删除|忘掉)(?:我的|所有|全部)*偏好[。！! ]*$/.test(text)) return '清空';
-  const forget=text.match(/^(?:请)?(?:删除|忘掉|清除)(?:我的)?(平台|形式|出镜|数量)偏好[。！! ]*$/);
+  const forget=text.match(/^(?:请)?(?:删除|忘掉|清除)(?:我的)?(平台|形式|出镜|数量|视角)偏好[。！! ]*$/);
   if(forget) return forget[1]+'=清除';
   if(!/^(?:请|帮我|麻烦)?(?:记住|记一下|以后|今后|往后|默认|我的偏好是|我偏好|我习惯)/.test(text) ||
     /[?？“”「」"'<>]|https?:|这次|这轮|本次|仅限|不用记|别记|不要记|如果|例如|比如|能否|是否|吗|怎么|的话|暂时|不要(?:再)?(?:给我)?(?:抖音|小红书|实验室|仪器|真人)|不喜欢|别用|不想|不做|不要保存|不再/.test(text)) return;
   if(/不要|不需要|不考虑|别给|避免|不选|不优先|不保存|不用|别再|不希望|不发|不记|不做/.test(text)) return;
   const entries=[];
   for(const [key,list] of Object.entries(options)){
-    if(key==='数量') continue;
+    if(key==='数量'||key==='视角'&&!/视角|优先|默认|侧重/.test(text)) continue;
     const values=list.filter(v=>v!=='不限' && text.includes(v));
+    if(key==='视角'&&values.includes('综合')&&!/综合视角|视角.{0,3}综合/.test(text))values.splice(values.indexOf('综合'),1);
     if(key==='出镜' && /不拍正脸|不露正脸/.test(text)) values.push('不露脸');
     if(new Set(values).size>1) return;
     if(values.length) entries.push(key+'='+values[0]);

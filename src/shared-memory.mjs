@@ -7,7 +7,7 @@ import {libraryConfig} from './library.mjs';
 const sha=value=>createHash('sha256').update(value).digest('hex').slice(0,16);
 const text=v=>Array.isArray(v)?v.map(text).join(''):String(v?.text??v?.name??v??'');
 const norm=v=>v.normalize('NFKC').trim().replace(/\s+/gu,' ').replace(/[。！!]+$/u,'');
-const terms=s=>{
+export const terms=s=>{
   const words=s.normalize('NFKC').toLowerCase().match(/[\p{Script=Han}]+|[a-z0-9]{2,}/gu)||[];
   return [...new Set(words.flatMap(w=>/^[a-z0-9]/.test(w)?[w]:
     Array.from({length:w.length-1},(_,i)=>w.slice(i,i+2))))]
@@ -30,9 +30,9 @@ function amend(base,change){
   }
   return next;
 }
-const example='示例：平台=抖音 形式=实验室 数量=3。也可以发送「清空」。';
+const example='示例：形式=实验室 数量=3。也可以发送「清空」。';
 export const memoryHelp='\n/团队记忆 搜索 毛孔，/团队记忆 添加 经验内容。确认过的经验可跨群和私聊参考。/团队偏好 查看团队默认值。';
-export const groupMemoryHelp='\n/群内偏好 平台=小红书 仅对自己在本群生效，也可发送 /群内偏好 沿用私聊。/群偏好 设置本群默认值。';
+export const groupMemoryHelp='\n/群内偏好 形式=仪器 仅对自己在本群生效，也可发送 /群内偏好 沿用私聊。/群偏好 设置本群默认值。';
 export const memoryCommand=/^\/(?:群内偏好|群偏好|团队偏好|团队记忆)(?:\s|$)|^(?:请)?(?:帮我)?(?:记入团队记忆|团队记住|帮团队记住)[：:，, ]/u;
 
 export function sharedMemory({api=feishuBase,config=libraryConfig(),now=Date.now,report=()=>{}}={}){
@@ -156,7 +156,7 @@ export function sharedMemory({api=feishuBase,config=libraryConfig(),now=Date.now
       if(arg==='沿用私聊'){
         preferences(key,'清空',prefsDir);
         preferences(key,'沿用=是',prefsDir);
-        return '本群将使用你私聊设置的平台、形式、出镜和数量。不会读取私聊记录。发送 /群内偏好 清空 可关闭。';
+        return '本群将沿用你私聊设置的偏好。不会读取私聊记录。发送 /群内偏好 清空 可关闭。';
       }
       const change=preferenceIntent(arg)||arg;
       if(!amend({},change)) return example;

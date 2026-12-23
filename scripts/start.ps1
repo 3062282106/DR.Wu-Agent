@@ -23,6 +23,7 @@ try {
     # Pass via a private stdin pipe, never via command arguments or environment.
     $stopFile = Join-Path $folder 'stop-supervisor'
     if (Test-Path -LiteralPath $stopFile) { Remove-Item -LiteralPath $stopFile }
+    if (Test-Path -LiteralPath (Join-Path $folder "daily-enabled")) { $env:DW_DAILY = "1" }
     $attempt = 0
     while ($true) {
         $started = [datetime]::UtcNow
@@ -30,8 +31,7 @@ try {
         $code = $LASTEXITCODE
         if ($code -in 0, 2 -or (Test-Path -LiteralPath $stopFile)) { break }
         if (([datetime]::UtcNow - $started).TotalMinutes -ge 5) { $attempt = 0 }
-        if ($attempt -ge 5) { break }
-        $delay = @(2, 5, 10, 20, 40)[$attempt]
+        $delay = @(2, 5, 10, 20, 40, 120)[[Math]::Min($attempt,5)]
         $attempt++
         for ($i = 0; $i -lt $delay; $i++) {
             if (Test-Path -LiteralPath $stopFile) { break }

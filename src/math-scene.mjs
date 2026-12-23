@@ -1,5 +1,16 @@
 // Bounded mathematical programs. No evaluation of generated JavaScript.
-const ops={'+':(a,b)=>a+b,'-':(a,b)=>a-b,'*':(a,b)=>a*b,'/':(a,b)=>Math.abs(b)<1e-6?0:a/b,sin:Math.sin,cos:Math.cos,abs:Math.abs,sqrt:a=>Math.sqrt(Math.abs(a)),exp:a=>Math.exp(Math.min(6,a)),min:(a,b)=>Math.min(a,b),max:(a,b)=>Math.max(a,b)};
+// Smooth spatial variation anchored to the specimen, stable between frames.
+function noise(x,y){
+ const i=Math.floor(x),j=Math.floor(y),a=x-i,b=y-j;
+ const h=(u,v)=>{
+  let k=Math.imul(u,374761393)+Math.imul(v,668265263);
+  k=Math.imul(k^(k>>>13),1274126177);
+  return (k^(k>>>16))/2147483648;
+ };
+ const f=a*a*(3-2*a),g=b*b*(3-2*b);
+ return (h(i,j)*(1-f)+h(i+1,j)*f)*(1-g)+(h(i,j+1)*(1-f)+h(i+1,j+1)*f)*g;
+}
+const ops={noise,gauss:a=>Math.exp(-a*a),'+':(a,b)=>a+b,'-':(a,b)=>a-b,'*':(a,b)=>a*b,'/':(a,b)=>Math.abs(b)<1e-6?0:a/b,sin:Math.sin,cos:Math.cos,abs:Math.abs,sqrt:a=>Math.sqrt(Math.abs(a)),exp:a=>Math.exp(Math.min(6,a)),min:(a,b)=>Math.min(a,b),max:(a,b)=>Math.max(a,b)};
 export function program(expr){
  if(typeof expr!=='string'||expr.length>300)throw Error('formula');
  const tokens=expr.trim().split(/\s+/);if(tokens.length>48)throw Error('budget');
