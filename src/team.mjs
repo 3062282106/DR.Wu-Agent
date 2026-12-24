@@ -81,7 +81,8 @@ export function createTeam({appId,account=teamAccount,check=owner,report=()=>{},
       report('sender_rejected');
       return '无法确认发送身份，请使用公司飞书账号私聊机器人。';
     }
-    if(!/^\/(?:help|status|new|context|偏好|prefs)(?:\s|$)/u.test(text)){
+    const greeting=/^(?:你好呀?|您好|嗨|哈喽|在吗|在不在|hi|hello)[\s!！?？。～~👋]*$/iu.test(text.trim());
+    if(!greeting&&!/^\/(?:help|status|new|context|偏好|prefs)(?:\s|$)/u.test(text)){
       progress?.stage('已收到，正在核对飞书身份');
       progress?.begin();
     }
@@ -93,6 +94,10 @@ export function createTeam({appId,account=teamAccount,check=owner,report=()=>{},
     if(tenant!==service.tenant){
       report('tenant_rejected');
       return '本机器人仅供本企业内部使用。';
+    }
+    if(greeting){
+      report('local_greeting');
+      return '你好，我在。想查资料、讨论选题，还是做张效果图？';
     }
     const group=Boolean(meta.topic);
     const isOwner=!group && id===service.openId;
@@ -113,6 +118,7 @@ export function createTeam({appId,account=teamAccount,check=owner,report=()=>{},
     }
     report(group?'group_topic':isOwner?'owner_request':'member_request');
     const handle=slot(id,meta);
+    who.planTask=meta.planTask;
     who.video=meta.video;
     who.gloss=meta.gloss;
     who.extras=[];

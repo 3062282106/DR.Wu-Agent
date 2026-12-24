@@ -197,6 +197,7 @@ export async function searchPubmed({terms,years=5},signal){
   return medline(result).filter(p=>ids.includes(p.id)&&topicFit(p)).slice(0,3);
 }
 export const literatureParams=Type.Object({
+  forFigures:Type.Optional(Type.Boolean()),
   terms:Type.Array(Type.String({enum:Object.keys(vocabulary)}),{minItems:1,maxItems:3}),
   source:Type.Optional(Type.String({enum:['PubMed','Europe PMC','OpenAlex','PubMed Central','bioRxiv','arXiv','Firecrawl','Google Scholar']})),
   years:Type.Optional(Type.Integer({minimum:1,maximum:100}))
@@ -224,10 +225,10 @@ function dateWindow(terms,years){
   return {from:from.toISOString().slice(0,10),to:today.toISOString().slice(0,10)};
 }
 
-export async function pmcSearch({terms,years=5},signal,get=fetch){
+export async function pmcSearch({terms,years=5,forFigures=false},signal,get=fetch){
   const {from,to}=dateWindow(terms,years);
   const query=terms.map(t=>'('+vocabulary[t].map(w=>'TITLE_ABS:"'+w+'"').join(' OR ')+')').join(' AND ')+
-    ' AND FIRST_PDATE:['+from+' TO '+to+'] AND HAS_ABSTRACT:Y AND IN_PMC:Y NOT PUB_TYPE:"Retracted Publication"';
+    ' AND FIRST_PDATE:['+from+' TO '+to+'] AND HAS_ABSTRACT:Y AND IN_PMC:Y NOT PUB_TYPE:"Retracted Publication"'+(forFigures?' AND LICENSE:"cc by" AND HAS_FT:Y':'');
   const rows=await fetchEuropePmc(query,8,signal,get);
   return rows.flatMap(r=>{
     const types=r.pubTypeList?.pubType||[];

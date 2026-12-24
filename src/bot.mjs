@@ -66,7 +66,7 @@ try{
   const config=bookConfig();
   if(config)books=openBooks(config);
 }catch{report('books_unavailable')}
-const team=createTeam({books,flow,appId,review,publish:publishWork,report,refresh:refreshDigest,feedback,contextWindow:state.contextWindow,store:conversationStore({report}),brain:sharedMemory({report}),groups:{
+const team=createTeam({planCommands:true,books,flow,appId,review,publish:publishWork,report,refresh:refreshDigest,feedback,contextWindow:state.contextWindow,store:conversationStore({report}),brain:sharedMemory({report}),groups:{
     async getChat(chat_id){
       const result=await client.im.chat.get({path:{chat_id}});
       if(result.code===0) return result.data;

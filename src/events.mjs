@@ -126,29 +126,44 @@ export function handlers({ saveTrace,menuReply,appId,reply, report, respond, pro
         }
         if(gloss)meta.gloss=scene=>gloss(send,scene);
         const scope=meta.topic||openId;
-        if(progress?.buttons)progress.actions=labels=>{
+        if(progress?.buttons)progress.actions=(labels,taskId)=>{
           progress.buttons(labels.map(label=>{
             const token=randomUUID();
             const timer=setTimeout(()=>actions.delete(token),600000);timer.unref();
             actions.set(token,{openId,scope,chat:m.chat_id,async run(){
               const cmd=label==='查看依据'?'只要文字，核对上轮选题的原始依据和局限':label==='换一批'?'换一批选题，先不生成':label;
+              const live=label==='生成试拍方案'?progressFor?.(card=>send('plan-'+token,'interactive',card)):undefined;
+              live?.stage('已收到，正在定位试拍作品');
+              live?.begin();
+              let settled=false;
+              const settle=async value=>{
+                if(settled)return false;
+                settled=true;
+                return !!(await live?.finish(value));
+              };
               const post=async value=>{
+                if(await settle(value))return;
                 const res=await send(token,'text',{text:value});
                 if(res?.code!==0)throw Error('delivery');
               };
               const work=async()=>{
                 if(group){
                   const routeCheck=await routeGroup({...m,parent_id:m.message_id,content:JSON.stringify({text:'任务状态'})},openId,meta);
-                  if(routeCheck?.key!==scope)return;
+                  if(routeCheck?.key!==scope){await settle('原话题已失效，请在原话题重新提出试拍需求。');return;}
                 }
-                const answer=await respond(openId,cmd,undefined,undefined,{...meta,video:undefined,gloss:undefined});
-                let n=0;
-                for(const part of replyParts(answer||'当前话题已失效。')){
+                const answer=await respond(openId,cmd,live,undefined,{...meta,planTask:label==='生成试拍方案'?taskId:undefined,video:undefined,gloss:undefined});
+                const parts=replyParts(answer||'当前话题已失效。');
+                let n=await settle(parts[0])?1:0;
+                for(const part of parts.slice(n)){
                   const res=await send(token+'-'+n++,'text',{text:part});
                   if(res?.code!==0)throw Error('delivery');
                 }
               };
-              return schedule?schedule(scope,cmd,undefined,work,post):work();
+              try{return await (schedule?schedule(scope,cmd,live,work,post):work());}
+              catch(e){
+                if(live&&!settled)await settle('试拍方案未能完整送达，请先检查个人空间是否已有文档。');
+                throw e;
+              }
             }});
             return {label,token};
           }));

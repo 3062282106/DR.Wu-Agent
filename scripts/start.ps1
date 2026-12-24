@@ -11,6 +11,9 @@ try {
     $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
     # Honor an enabled Windows loopback proxy for Pi when no explicit environment is set.
     $net = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+    if ($net.ProxyServer -match '^127\.0\.0\.1:(\d{1,5})$' -and (Get-Process -Name 'verge-mihomo' -ErrorAction SilentlyContinue)) {
+        $env:DW_FEISHU_REFRESH_PROXY = 'http://' + $net.ProxyServer
+    }
     if ($net.ProxyEnable -eq 1 -and !$env:HTTPS_PROXY -and !$env:HTTP_PROXY -and !$env:NODE_USE_ENV_PROXY -and
         $net.ProxyServer -match '^127\.0\.0\.1:(\d{1,5})$') {
         $env:HTTPS_PROXY = 'http://' + $net.ProxyServer

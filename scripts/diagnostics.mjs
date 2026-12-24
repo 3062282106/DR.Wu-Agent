@@ -19,6 +19,8 @@ const recent=rows.slice(-5).filter(x=>x.status.includes('pi_network'));
 if(recent.length>=2)console.warn('最近五次中出现多次模型网络故障，建议检查网络。');
 
 const steps=list.flatMap(r=>r.steps||[]);
+const measured=list.filter(r=>r.steps?.length);
+if(measured.length)console.log('逐调用样本',measured.length,'次请求',measured[0].at,'至',measured.at(-1).at,'（按输入 token 加权，首次指每个 Pi 会话的首步）');
 function cacheStats(label,items){
  const sum=k=>items.reduce((n,x)=>n+(x[k]||0),0);
  const read=sum('read'),input=sum('input'),write=sum('write'),total=read+input+write;

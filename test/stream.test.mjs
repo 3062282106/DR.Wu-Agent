@@ -100,6 +100,61 @@ test('no progress for a different account, one live reply for the authorized use
   release();await tick();assert.equal(sent.length,1);
   assert.ok(f.reports.includes('progress_finished'));
 });
+test('plan button opens a live card and streams before the final document link',async()=>{
+ const tickMs=()=>new Promise(resolve=>setTimeout(resolve,5));
+ async function until(check,limit=200){
+  for(let i=0;i<limit;i++){const value=check();if(value)return value;await tickMs();}
+  throw Error('timed out');
+ }
+ const sent=[],updates=[],created=[];
+ let nextId=0;
+ const api={card:{
+  create:async p=>{
+   const card=JSON.parse(p.data.data);created.push(card);
+   return {code:0,data:{card_id:'card-'+(++nextId)}};
+  },
+  settings:async()=>({code:0}),
+  update:async p=>{updates.push(JSON.parse(p.data.card.data));return {code:0};}
+ }};
+ let releaseStream,streamStarted,calls=0;
+ const started=new Promise(resolve=>{streamStarted=resolve;});
+ const respond=async(id,text,progress)=>{
+  calls++;
+  if(calls===1){progress.begin();progress.actions(['生成试拍方案'],'DW-plan');return '已生成图片';}
+  assert.equal(text,'生成试拍方案');
+  progress.text('第一段');
+  streamStarted();
+  await new Promise(resolve=>{releaseStream=resolve;});
+  return '试拍文档已创建\nhttps://example.feishu.cn/docx/demo\n\n第一段\n第二段';
+ };
+ const h=handlers({respond,report:()=>{},reply:async params=>{
+  sent.push(params);return {code:0,data:{message_id:'msg-'+sent.length}};
+ },progressFor:send=>createProgress({api,send,patch:async()=>({code:0}),report:()=>{},interval:0})});
+ h['im.message.receive_v1']({
+  message:{message_id:'in-1',chat_id:'chat-1',chat_type:'p2p',message_type:'text',content:'{"text":"生成效果图"}'},
+  sender:{sender_type:'user',sender_id:{open_id:'ou_user'}}
+ });
+ const button=await until(()=>{
+  for(const card of updates){
+   const group=card.body?.elements?.find(e=>e.tag==='column_set');
+   const value=group?.columns?.[0]?.elements?.[0]?.behaviors?.[0]?.value;
+   if(value?.action==='workflow')return value.token;
+  }
+ });
+ const before=sent.length;
+ const reply=await h['card.action.trigger']({action:{value:{action:'workflow',token:button}},
+  operator:{open_id:'ou_user'},context:{open_chat_id:'chat-1'}});
+ assert.equal(reply.toast.type,'success');
+ await started;
+ const live=await until(()=>updates.find(card=>card.header&&card.body.elements.at(-1)?.content==='第一段'));
+ assert.match(live.header.title.content,/达尔肤思考中/);
+ assert.ok(sent.length>before);
+ assert.equal(sent.at(-1).data.msg_type,'interactive');
+ releaseStream();
+ const final=await until(()=>updates.find(card=>card.config?.streaming_mode===false&&
+  card.body.elements.at(-1)?.content?.includes('https://example.feishu.cn/docx/demo')));
+ assert.match(final.body.elements.at(-1).content,/第一段\n第二段/);
+});
 test('public steps collapse, answers remain open, and the header disappears when finished',()=>{
   const long='中间步骤'.repeat(160);
   const card=cardJson({steps:[long],text:'最终答复',live:false});

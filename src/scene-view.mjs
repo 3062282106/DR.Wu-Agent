@@ -1,3 +1,4 @@
+import {organicGeometry,tissueFinish} from './organic.mjs';
 import {replicaMaps} from './skin-texture.mjs';
 import * as T from 'three';
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -240,20 +241,24 @@ function coating(material){
     normal=normalize(mix(normal,baseNormal,cover*.19));`);
  };
 }
+const organicFinish=o=>o.finish==='tissue';
 const tags=[];let profiling=false;
-const objects=data.objects.map(o=>{
+const objects=data.objects.map((o,index)=>{
  const water=o.finish==='water'||o.shape==='cap';
  const material=o.shape==="cap"?dropMaterial(o):new T.MeshPhysicalMaterial({color:o.color,vertexColors:o.shape==='pore',roughness:water?.035:o.finish==='skin'?.56:o.finish==='matte'?.72:.23,
   metalness:o.finish==='metal'?.86:0,clearcoat:water?1:0,transmission:water?.88:0,ior:1.333,thickness:water?1.35:0,bumpMap:o.finish==="matte"?bump:null,bumpScale:.06,side:water?T.FrontSide:T.DoubleSide});
  if(o.finish==='skin'&&!water)skinMaterial(material);
  const contact=o.shape==='cap'&&!o.rotate.some(Boolean)&&data.objects.some(k=>k.shape==='slab'&&Math.abs(k.at[1]+k.size[1]/2-o.at[1])<.005&&o.at[1]===o.to[1])?footprint():null;
- const roughness=o.roughness??material.roughness;
+ const roughness=o.roughness??(o.finish==='tissue'?.84:material.roughness);
  if(!water){
   material.roughness=roughness;
-  if(data.sweep||o.endRoughness!=null||o.roughness!=null)stripLight(material);
+  if(data.sweep||o.endRoughness!=null||(!organicFinish(o)&&o.roughness!=null))stripLight(material);
  }
  if(coats.length)coating(material);
- const mesh=new T.Mesh(geometry(o.shape),material);
+ const organic=['cell','sheet','fiber'].includes(o.shape);
+ const geo=organic?organicGeometry(o,index):geometry(o.shape);
+ if(o.finish==='tissue'&&!water)tissueFinish(material,geo,o,index);
+ const mesh=new T.Mesh(geo,material);
  let edge;
  if(o.finish==='skin'&&['field','surface','pore','wave'].includes(o.shape)){
   // The specimen cut faces do not carry the surface microstructure.
@@ -305,10 +310,17 @@ const objects=data.objects.map(o=>{
  const p=mesh.geometry.attributes.position;
  let built=false;
  // Evaluate time-independent expressions only once, including both morph endpoints.
- const top=[],fromY=[],toY=[],weights=[];
+ const bottom=[],top=[],fromY=[],toY=[],weights=[];
  if(f)for(let i=0;i<p.count;i++){
-  if(p.getY(i)<0){p.setY(i,-1.02);continue}
+  if(p.getY(i)<0){if(o.thickness)bottom.push(i);else p.setY(i,-1.02);continue}
   top.push(i);
+ }
+ // Match bottom and seam vertices to the same sampled height without evaluating formulas twice.
+ const pairs=[];
+ if(bottom.length){
+  const key=i=>Math.round((p.getX(i)+.5)*segments)*(segments+1)+Math.round((p.getZ(i)+.5)*segments);
+  const grid=new Map(top.map(i=>[key(i),i]));
+  for(const i of bottom)pairs.push([i,grid.get(key(i))]);
  }
  const cachedShape=f&&!varies(o.formula)&&!varies(o.endFormula);
  for(const i of top){
@@ -326,6 +338,7 @@ const objects=data.objects.map(o=>{
  }
  return t=>{
   if(o.window)t=T.MathUtils.clamp((t-o.window[0])/(o.window[1]-o.window[0]),0,1);
+  if(mesh.morphTargetInfluences?.length)mesh.morphTargetInfluences[0]=t*t*(3-2*t);
   if(o.endRoughness!=null)material.roughness=T.MathUtils.lerp(roughness,o.endRoughness,t);
   if(tint&&initial){
    const phase=t*t*(3-2*t);
@@ -354,6 +367,7 @@ const objects=data.objects.map(o=>{
    built=true;
    const phase=t*t*(3-2*t);
    for(const i of top)p.setY(i,cachedShape?T.MathUtils.lerp(fromY[i],toY[i],phase):f(p.getX(i)*2,p.getZ(i)*2,t));
+   for(const [i,j] of pairs)p.setY(i,p.getY(j)-o.thickness);
    p.needsUpdate=true;mesh.geometry.computeVertexNormals();mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();
   }
   if(o.shape==='cap'){

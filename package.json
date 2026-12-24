@@ -8,11 +8,16 @@
   "scripts": {
     "test": "node --test",
     "start": "start.cmd",
-    "setup": "setup.cmd"
+    "setup": "setup.cmd",
+    "science-backup": "node scripts/science-backup.mjs",
+    "science-images": "node scripts/sync-science-images.mjs",
+    "team-inbox": "node scripts/team-inbox.mjs",
+    "sync-cloud-library": "node scripts/sync-cloud-library.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.10.0",
     "@larksuiteoapi/node-sdk": "1.78.0",
+    "@napi-rs/canvas": "0.1.100",
     "cheerio": "^1.1.2",
     "https-proxy-agent": "5.0.1",
     "mammoth": "^1.11.0",

@@ -254,7 +254,7 @@ export function bookLine(b,link=true){
  const at=b.locations.map(l=>l.subject+'第'+l.row+'行').join('、');
  return [b.cite,b.title,b.edition||(b.kind==='书目'?'版次未列':''),b.publisher,b.year,b.chapter,b.page,b.status,
   b.parentTitle&&'所属书候选《'+b.parentTitle+'》待确认',at,'清单 r'+b.revision].filter(Boolean).join(' · ')+
-  (link?'\n'+b.locations[0].url:'')+(link&&b.sourceUrl?'\n原文 '+b.sourceUrl:'');
+  (link?'\n'+b.locations[0].url:'')+(link&&b.sourceUrl?(b.sourceUrl.endsWith('#'+b.id)?'\n授权 PDF · '+b.id:'\n原文 '+b.sourceUrl):'');
 }
 
 export async function bookCommand(text,books,admin,verify,progress){

@@ -16,15 +16,24 @@ const tokenRe=/^[a-zA-Z0-9]+$/;
 const tableRe=/^tbl[a-zA-Z0-9]+$/i;
 const recordRe=/^rec[a-zA-Z0-9]+$/i;
 
-async function cli(args,signal,body=''){
+async function cli(args,signal,body='',retryProxy=''){
   const cwd=join(home,'run');
   mkdirSync(cwd,{recursive:true});
   return new Promise((resolve,reject)=>{
     const child=execFile(lark,['--profile',profile,...args],{
+      ...(retryProxy?{env:{...process.env,HTTPS_PROXY:retryProxy,NO_PROXY:'localhost,127.0.0.1'}}:{}),
       cwd, encoding:'utf8', windowsHide:true, timeout:20000, signal, maxBuffer:12*1024*1024
     },(err,out,stderr)=>{
       if(!err){
         try{return resolve(JSON.parse(out));}catch{return reject(new Error('feishu_failed'));}
+      }
+      // Only retry a failed OAuth connection before a read. Never replay a write.
+      const trace=stderr+' '+out;
+      const proxy=process.env.DW_FEISHU_REFRESH_PROXY||'';
+      if(!retryProxy&&!signal?.aborted&&!err.killed&&args[0]==='api'&&args[1]==='GET'&&
+         args[2]==='/open-apis/authen/v1/user_info'&&/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(proxy)&&
+         trace.includes('accounts.feishu.cn/oauth/v3/token')&&/dial tcp|connectex|connection refused/i.test(trace)){
+        return resolve(cli(args,signal,body,proxy));
       }
       let reason=err.killed ? 'feishu_timeout' : 'feishu_failed';
       for(const text of [out,stderr]){
@@ -32,7 +41,7 @@ async function cli(args,signal,body=''){
         try {
           const e=JSON.parse(text).error;
           if(!e) continue;
-        if(+e?.code===90003087) reason='feishu_quota';
+        if([10061,90003087].includes(+e?.code)) reason='feishu_quota';
         else if(e?.type==='authentication') reason='feishu_auth';
           else if(e?.type==='authorization'||[131006,1770032,3380004,981004,1254302].includes(+e?.code)) reason='denied';
           break;
@@ -122,6 +131,24 @@ export const feishuBase={
     if(!r.ok || r.identity!=='user' || !r.data) throw Error('feishu_failed');
     return r.data;
   },
+  async batchCreateRecords(base,table,records){
+    if(!Array.isArray(records)||!records.length||records.length>200) throw Error('library_config');
+    const r=await cli(['base','+record-batch-create','--base-token',check(base,tokenRe,'library_config'),
+      '--table-id',check(table,tableRe,'library_config'),'--json',JSON.stringify({create_records:records}),
+      '--format','json','--as','user']);
+    if(!r.ok || r.identity!=='user' || !r.data) throw Error('feishu_failed');
+    return r.data;
+  },
+  async batchUpdateRecords(base,table,updates){
+    if(!Array.isArray(updates)||!updates.length||updates.length>200) throw Error('library_config');
+    const records={};
+    for(const [id,fields] of updates) records[check(id,recordRe,'library_record')]=fields;
+    const r=await cli(['base','+record-batch-update','--base-token',check(base,tokenRe,'library_config'),
+      '--table-id',check(table,tableRe,'library_config'),'--json',JSON.stringify({update_records:records}),
+      '--format','json','--as','user']);
+    if(!r.ok || r.identity!=='user' || !r.data) throw Error('feishu_failed');
+    return r.data;
+  },
   async updateRecord(base,table,recordId,fields){
     const id=check(recordId,recordRe,'library_record');
     const r=await cli(['base','+record-upsert','--base-token',check(base,tokenRe,'library_config'),
@@ -155,6 +182,21 @@ export async function updateDigest(docId,content,{blockId}={}){
   else args.push('--command','append');
   const r=await cli(args,undefined,content);
   if(!r.ok || r.identity!=='user' || r.data?.result==='failed') throw Error('feishu_failed');
+  return r.data;
+}
+export async function createNamedDoc(title,content){
+  const name=String(title||'').replace(/[\r\n<>]/g,' ').trim().slice(0,100);
+  if(!name) throw Error('doc_title');
+  const r=await cli(['docs','+create','--as','user','--parent-position','my_library',
+    '--doc-format','markdown','--title',name,'--content','-','--json'],undefined,content);
+  const d=r.data,id=d?.document?.document_id||d?.document_id||d?.doc_id||d?.document?.id;
+  if(!r.ok||r.identity!=='user'||!id||!tokenRe.test(id))throw Error('doc_missing');
+  return id;
+}
+export async function overwriteNamedDoc(docId,content){
+  const r=await cli(['docs','+update','--as','user','--doc',check(docId,tokenRe,'doc_missing'),
+    '--command','overwrite','--doc-format','markdown','--content','-','--json'],undefined,content);
+  if(!r.ok||r.identity!=='user'||r.data?.result==='failed')throw Error('doc_update_failed');
   return r.data;
 }
 export async function owner(appId){

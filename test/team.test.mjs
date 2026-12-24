@@ -126,3 +126,12 @@ test('images lock before checking the selected row, while unrelated text still r
   assert.equal(images,1);
   assert.deepEqual(outputs,[a]);
 });
+test('standalone greeting after identity checks skips progress and Pi, mixed question goes to Pi',async t=>{
+ const {opts,calls}=fixture(t),team=createTeam(opts);
+ const progress={begin(){assert.fail('unexpected progress')}};
+ for(const msg of ['你好','您好！','hello','在吗？'])assert.match(await team.respond(a,msg,progress,undefined,meta),/我在/);
+ assert.match(await team.respond(a,'你好',progress,undefined,{...meta,tenant:'x',senderTenant:'x'}),/内部/);
+ assert.equal(calls.length,0);
+ await team.respond(a,'你好，帮我查神经酰胺',undefined,undefined,meta);
+ assert.equal(calls.length,1);
+});

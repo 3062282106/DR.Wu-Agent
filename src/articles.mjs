@@ -45,10 +45,11 @@ export function extractArticle(xml){
   .filter(p=>/imaging|instrument|profilomet|visia|antera|measur|randomi|dermoscop|limitation|photograph|microscop/i.test(p)).slice(0,8).map(x=>x.slice(0,550));
  return {excerpts,figures};
 }
-export async function readArticle(id,signal){
+export async function readArticle(id,signal,visual=false){
  if(!/^PMC\d+$/.test(id))throw Error('no_pmc');
  const sources=['https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&retmode=xml&id='+id.slice(3),
  'https://www.ebi.ac.uk/europepmc/webservices/rest/'+id+'/fullTextXML'];
+ if(visual)sources.reverse();
  for(const url of sources){
   try{
    const res=await fetch(url,{redirect:'error',signal:AbortSignal.any([AbortSignal.timeout(9500),...(signal?[signal]:[])])});
@@ -61,7 +62,7 @@ export async function readArticle(id,signal){
    const xml=Buffer.concat(chunks).toString();
    if(/article-type="retraction"/.test(xml))throw Error('retracted');
    const {excerpts,figures}=extractArticle(xml);
-   if(excerpts.length||figures.length)return {url:'https://pmc.ncbi.nlm.nih.gov/articles/'+id+'/',excerpts,figures};
+   if(excerpts.length||figures.length)return {url:'https://pmc.ncbi.nlm.nih.gov/articles/'+id+'/',excerpts,figures,...(visual?{pictures:await import('./scientific-reference.mjs').then(m=>m.externalFigures(xml,id)).catch(()=>[])}:{})};
   }catch(e){if(signal?.aborted||e.message==='retracted')throw e;}
  }
  throw Error('unavailable');

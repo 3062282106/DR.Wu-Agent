@@ -1,7 +1,9 @@
 import {designScene,sceneFile} from './scene.mjs';
 import {stage} from './performance.mjs';
 import {variants} from './visuals.mjs';
-export async function renderSet({brief,context,question,preferences,dynamic,ask,generate,review,progress,previous,verify,onReview}){
+export async function renderSet({brief,context,question,preferences,dynamic,ask,generate,review,progress,previous,study,verify,onReview}){
+ if(previous)study=undefined;
+ if(study)context=study.context+'\n'+(context||'');
  const total=dynamic?1:variants(question);
  const outputs=[],notes=new Set();
  const quick=/快速预览|跳过质检|免质检/.test(question);
@@ -17,10 +19,10 @@ export async function renderSet({brief,context,question,preferences,dynamic,ask,
    if(!dynamic)progress?.stage((attempt?'按质检建议修订一次 · ':'')+'生成静态图 '+(n+1)+'/'+total);
    if(dynamic){
     try{
-     scene=await designScene(input,ask,progress,attempt?'画面复审修订 · ':'');
+     scene=await designScene(input,ask,progress,attempt?'画面复审修订 · ':'',study?.jpeg);
      if(scene.mode==='plate'){
       const {referenceFor,plateFile}=await import('./plate-file.mjs');
-      const previous=referenceFor(scene.ref,brief);
+      const previous=study?.jpeg??referenceFor(scene.ref,brief);
       progress?.stage(platePng?'复用已有底图，正在调整交互':previous?'GPT Image 正在参考原图生成观察视野':'GPT Image 正在生成观察视野');
       const png=platePng??=await generate({...input,previous,study:true,brief:'单张正方形全幅无字底图，禁止分屏、标尺、水印、标题与图注。'+scene.plate}).catch(()=>{throw Error('image_failed')});
       progress?.stage('3/4 正在合成 WebGL 光学效果和观察轨迹');
@@ -32,7 +34,7 @@ export async function renderSet({brief,context,question,preferences,dynamic,ask,
      }
     }catch(e){if(['pi_network','pi_auth','pi_timeout','image_failed'].includes(e.message))throw e;throw Object.assign(Error('bad_scene'),{reason:e.reason})}
    }else{
-    try{file=await generate({...input,previous});}
+    try{file=await generate({...input,previous:previous??study?.jpeg,study:!!study});}
     catch(e){throw Error(e.message==='image_large'?'image_large':'image_failed')}
    }
    if(!await verify())throw Error('feishu_auth');

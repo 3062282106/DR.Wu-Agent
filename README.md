@@ -5,7 +5,7 @@
 - 根据问题选择基础科学、应用科学或临床科学视角。可直接提问，或说「以后默认从临床科学视角回答」。视角影响解释侧重，不限制来源。
 - 主题检索覆盖 PubMed、Europe PMC 和 OpenAlex。核对指定论文可发 PMID、DOI 或对应的标准链接，每轮最多识别四个编号，按 PubMed 收录记录精确匹配。只有摘要时不推断正文细节。
 - 飞书品牌资料按相关性读取，引用单列。教材与指南支持按需检索书目及已授权的正文摘录。只有书目时，仅引用清单所列信息。社媒数据不参与默认检索和每日维护。
-- 通过自然语言选定方向后，按需调用 Codex ImageGen 或生成离线 Three.js 交互场景。预演不能替代真实产品测量。
+- 可视化需求宽泛时，模型先给两三个方向并使用自然语言对齐，用户明确确认后再调用 Codex ImageGen 或生成离线 Three.js 交互场景。需求清楚或明确要求直接制作时可直接执行。预演不能替代真实产品测量。
 - 支持视频采样、流式回复、话题隔离、用户偏好和多维表格状态同步。
 
 ## 教材与指南
@@ -97,3 +97,33 @@ pi auth login openai-codex
 运行 `./scripts/options.ps1` 仅查看当前设置。`-Login On` 和 `-Daily On` 分别开启当前用户登录启动、在线空闲约五分钟后每日一次维护。各项可单独设为 `Off`，每日维护开关重启机器人后生效。默认均关闭。
 
 每日维护运行 `scripts/index-visuals.mjs` 和 `scripts/collect.mjs --daily --apply`，只索引飞书图片说明和方法线索，三库增量筛选后写入文献研究库，不调用模型。清单、图注与关键词匹配需人工核对。`node scripts/diagnostics.mjs` 查看近期请求耗时，`status.cmd` 查看机器人事件和最近同步耗时。
+## 本地科学资料
+在项目根目录执行 node scripts/knowledge.mjs，批量处理 local/approved-books/ 中已经授权供团队查询的文字 PDF，文件名必须为清单对应的 BK 编号加 .pdf。放入前核对版权页和版本。扫描件须先本地 OCR。以文件哈希跳过未变更版本，移走文件不会自动撤销索引。章节按页内标题启发式定位，引用请复核 PDF 页码。
+加 --collect 采集 Europe PMC 开放论文候选，加 --sync 使用统一云端同步入口。采集和索引独立于聊天，不注册定时任务。代理网络下应设置 HTTPS_PROXY 与 NODE_USE_ENV_PROXY=1。
+开放论文按正文段定位，图注不代表已读取图像。原始 XML、元数据在 local/open/，检索用 foundation.sqlite。清单和授权教材仍在 books.sqlite。
+
+手动执行 node scripts/check-foundation.mjs 可在已建库的机器上抽查教材、综述和图注检索，输出本机耗时。开放教材取自 OpenStax Anatomy and Physiology 2e 固定历史版本的四章，按小节索引。仅用于补充基础科学，不能代替清单中的指定版本。综述按 Europe PMC 文献类型筛选。图注可链接 PMC 图页，未读取原图时不推断图像细节。
+
+## 开放资料扩充和本机图库
+
+在项目根目录运行 `node scripts/knowledge.mjs --expand --gallery --coverage`。扩充模式会尝试尚未缓存的 Europe PMC 候选，并读取固定 CC BY 快照中的 OpenStax 解剖生理学、生物学选章、化学和统计学。采集与聊天分开运行，未启用定时任务。目录同步需显式加 --sync，仅提交目录。
+图库按论文和图号保存在 output/science-images，入口为 output/科学图库.html。图片仅供内部筛选，分类来自英文图注关键词，未做图像内容或单图权属审核。机器人 foundation_search 的 image 范围仅返回缓存图注和原图出处，不发送图片像素。对照表使用 local/science-topics.json 中按 BK 编号维护的主题关键词，缺少该文件时省略 --coverage。候选不能代替指定版本。
+
+### 生成时的科学图片参考
+
+通过 node scripts/knowledge.mjs --gallery 构建图库及长边不超过 640px 的 JPEG 缩略图。只补缩略图可用 node scripts/science-thumbs.mjs。普通对话不附图。visual_demo 可选 referenceQuery 指定精确主题或本轮图注引用 [P1]。跳过规划的直接生成命令使用词表识别具体主题。上一版改图优先，限定来源和未匹配时不增加科学附图。
+仅在生成阶段附一张图片，静态图使用 GPT Image，Three.js 首次设计接收图片，若需底图则复用同一张参考。参考图不写入对话记忆。作品保留论文图页链接供追溯，不能视为效果证明。
+
+### 云端资料索引
+
+在项目根目录运行 `node scripts/sync-cloud-library.mjs`，会把现有科学资料同步到已有飞书多维表格和妙搭。四张索引表分别是教材与指南、开放论文、开放教材章节和科学图库，按稳定编号增量新增或更新，重复运行不会重复建行。
+
+妙搭新版接口见 [工作台改造合同](docs/妙搭科传工作台升级提示词.md)。先运行 `npm run sync-cloud-library`，以每批 50 条上传目录和品牌入口，确认 capabilities 记录数和版本一致后才启用 team_search。老版已有目录快照在新接口未发布时保留，内容变化时提示升级。飞书云文档会优先尝试新建总览，若租户文档创建额度受限，则在现有《可视化选题精选》云文档中新增或更新一条“科学资料库”摘要，保留原来的自动精选内容。云端只保存书目、状态、论文与图注元数据、原文链接和页面入口，不上传受版权或内部权限限制的全文与 PDF。本机 SQLite 继续负责机器人内部检索。
+
+### 团队接入与恢复
+
+- `npm run team-inbox` 在新接口上线后手动解析最多 25 份已授权全团队查阅的 PDF、DOCX 和 TXT，每份最多 8 MiB。授权、版本校验和撤回由妙搭服务端执行。片段分批回写妙搭，不导入公共文献库。遇到失败先检查状态和重试，不注册定时任务。已有对话及作品引用不因来源撤回自动删除。
+- `npm run science-images` 把 `output/science-images/thumbs` 中已有许可记录的 460 张预览图同步到妙搭自有存储，并写入被 Git 忽略的 `miaoda-urls.json`。统一同步时优先写自有存储地址，原图页、原论文链接和许可仍保留；后续单图失败可重复运行，只补缺失项。该操作不上传未获许可的品牌资料，也不调用模型。
+- `npm run science-backup` 仅导出标记 CC BY 的开放论文和章节正文、元数据和图注至 output。图片原件、品牌文档、团队上传、受限 PDF、凭据和对话均不在包内。加 `-- --upload 文件夹token` 指定已授权的飞书项目文件夹，CLI 需 drive:file:upload 和 drive:drive.metadata:readonly。回执不明时核对云盘再继续。用 `npm run science-backup -- --restore 备份路径` 恢复到 output 独立数据库，校验通过后再考虑切换，绝不直接替换在线库。
+- 科研方法在 skills 中，按需加载。普通自然语言与线上生图命令先由 Pi 判断，明确快速预览和定向改图保留捷径。待确认只在原话题由同一发起人确认，时限 30 分钟。近 30 分钟最新提案的简短负反馈作为本话题需深化标记，不自动共享。使用「任务编号 需深化 原因」或「任务编号 值得复用 原因」明确评价。团队标杆须由业务审核后经妙搭共享。
+- `node scripts/diagnostics.mjs` 统计最近 100 条日志中有明细的调用，分母为 input + read + write。这里只统计 Pi，图片生成调用不计入。

@@ -15,7 +15,7 @@ const help=[
 ].join('\n')+memoryHelp+groupMemoryHelp+'\n回复正在执行的问答并 @我 /补充 新要求。试拍后用 /试拍反馈 任务编号 成功 复现条件｜实际观察（本话题），共享请用「共享试拍反馈」。。';
 const noHistory='没有找到对应的群话题。请回复之前的讨论并 @我，或重新说明完整需求。';
 const fresh=/^(?:\/new(?=\s|$)|(?:请|帮我)?新开(?:一个|个)?话题|新话题(?=[，,：:\s]|$))[，,：:\s]*/u;
-const follow=/^(?:(?:确认|同意).{0,10}团队记忆|继续|接着|然后呢|再来|换一批|第二版|改成|换成|再改|再短|不要真人|更直观|就这个|就用|上次|刚才|前面|上面|按这个|这个|那个|它的|再给|再换|还有吗|\/同步$|\/context$)|第[一二两三四五六七八1-8](?:个|条|种|项|组|版|套|号|张|方向|方案)|(?:上个|上一个|上一版|刚刚|上述|原方案|之前的|上轮|这份|这篇|选项|灵感\s*#?[1-8一二三四五六七八])/u;
+const follow=/^(?:(?:确认|同意).{0,10}团队记忆|继续|接着|然后呢|再来|换一批|第二版|改成|换成|再改|再短|不要真人|更直观|太基础|太浅|太常规|没新意|不够专业|不够深入|就这个|就用|上次|刚才|前面|上面|按这个|这个|那个|它的|再给|再换|还有吗|\/同步$|\/context$)|第[一二两三四五六七八1-8](?:个|条|种|项|组|版|套|号|张|方向|方案)|(?:上个|上一个|上一版|刚刚|上述|原方案|之前的|上轮|这份|这篇|选项|灵感\s*#?[1-8一二三四五六七八])/u;
 const fuzzy=/^(?:那|能不能|能否|可不可以|可以把|不想|太|感觉|还是|保留|换|修改|改|再|加|去掉|如果|希望|要不|有没有更)|(?:一下吧|一点|一些吧|不太合适|没看懂|不够|可以吗|呢[？?。]?$)/u;
 function normalizeImage(text){
   const match=text.match(/^(?:就|选|用|按|就用|就选)?(第[1-8一二两三四五六七八](?:个|条|项|组|号|方向|方案)?|这个|它)(?:吧|方向|方案)?[，,。！!\s]*(?:请|帮我|给我|直接)*(?:生图|出图|生成(?:一张)?(?:效果图|示意图|图片|图))[。！!\s]*$/u);
@@ -106,8 +106,9 @@ export function groupRouter({appId,identify,getChat,getBot=botOpenId,store,repor
     text=normalizeImage(text);
     const brief=imageIntent(text);
     const resend=/^(?:\/?补发(?:交互文件|图片)?|重新发送剩余图片|重试同步)(?:\s+DW-[a-f0-9]{8}-[a-f0-9]{3})?[。！!]*$/.test(text);
-    const action=resend || brief!==null || text==='/同步' || /^(确认|同意).{0,10}团队记忆/.test(text);
-    const needsContext=/^(?:任务状态|我的任务|查看依据|选题反馈|共享试拍反馈|\/试拍反馈|DW-[a-f0-9]{8}-|复核可行性|收藏这个|收藏当前|生成试拍|帮我生成试拍)/.test(text)||resend || /^\/补充(?:\s|$)/.test(text) || follow.test(text) || (brief!==null && /第[一二两三四五六七八1-8]|上面|继续|这个|刚才|之前|灵感\s*#?[1-8一二三四五六七八]/u.test(brief));
+    const approval=/^(?:ok|好[的啊]?|可以|确认|同意|就按这个|按这个|开始做|开始生成|就这样|没问题)[！!。\s]*$/i.test(text);
+    const action=approval || resend || brief!==null || text==='/同步' || /^(确认|同意).{0,10}团队记忆/.test(text);
+    const needsContext=approval || /^(?:任务状态|我的任务|查看依据|选题反馈|共享试拍反馈|\/试拍反馈|DW-[a-f0-9]{8}-|复核可行性|收藏这个|收藏当前|生成试拍|帮我生成试拍)/.test(text)||resend || /^\/补充(?:\s|$)/.test(text) || follow.test(text) || (brief!==null && /第[一二两三四五六七八1-8]|上面|继续|这个|刚才|之前|灵感\s*#?[1-8一二三四五六七八]/u.test(brief));
     if(forced && needsContext && action) return {notice:noHistory};
     if(!topic && !forced && !linked && (needsContext || (!action && text.length<=150 && fuzzy.test(text)))){
       const all=room.topics.filter(t=>t.people.includes(who)).sort((a,b)=>b.at-a.at);
