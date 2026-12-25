@@ -167,21 +167,6 @@ export function createAnswerFeedback({
     return {status:'ok',card:cardFor(updated,snapshot,'saved_down',updated.reason)};
   }
 
-  async function skipReason(input){
-    const answerId=String(input?.id||'');
-    if(!idPattern.test(answerId))return {status:'invalid'};
-    const row=get(answerId);
-    if(!row||row.expires_at<=now())return {status:'expired'};
-    if(row.owner_hash!==sha(input.operator||'')||row.chat_hash!==sha(input.chatId||'')||
-       (row.message_hash&&row.message_hash!==sha(input.messageId||'')))return {status:'forbidden'};
-    if(row.vote!=='down')return {status:'invalid'};
-    db.prepare('UPDATE answers SET updated_at=?,expires_at=? WHERE id=?')
-      .run(now(),extend(row,feedbackRetention.improve),row.id);
-    const updated=get(row.id),snapshot=await open(updated);
-    report('feedback_reason_skipped');
-    return {status:'ok',card:cardFor(updated,snapshot,'saved_down',updated.reason)};
-  }
-
   async function addNote(input){
     const answerId=String(input?.id||'');
     if(!idPattern.test(answerId))return {status:'invalid'};
@@ -239,7 +224,6 @@ export function createAnswerFeedback({
     bindMessage:(answerId,messageId)=>serial(()=>bindMessage(answerId,messageId)),
     rate:input=>serial(()=>rate(input)),
     chooseReason:input=>serial(()=>chooseReason(input)),
-    skipReason:input=>serial(()=>skipReason(input)),
     note:input=>serial(()=>addNote(input)),
     summary:()=>serial(async()=>({...aggregate(),recent:await recentBadcases(5)})),
     detail:input=>serial(()=>detail(input)),

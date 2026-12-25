@@ -62,13 +62,8 @@ export function feedbackElements({id,kind='answer',state='initial'}){
   const k=defaults[kind]||'answer';
   if(state==='reasons'){
     return [
-      {tag:'markdown',element_id:'feedback_prompt',content:'**已记录：需改进**\n下面只是可选标签，不选也可以。直接回复具体哪里有问题，或点“跳过”继续。'},
-      ...rows(feedbackReasons(k),id),
-      {
-        tag:'button',type:'default',width:'fill',element_id:'feedback_skip',
-        text:{tag:'plain_text',content:'跳过原因，直接继续'},
-        behaviors:[{type:'callback',value:{action:'feedback',id,v:'skip'}}]
-      }
+      {tag:'markdown',element_id:'feedback_prompt',content:'**已记录：需改进**\n下面只是可选标签，不选也可以。你也可以直接回复具体哪里有问题。'},
+      ...rows(feedbackReasons(k),id)
     ];
   }
   if(state==='saved_up'){

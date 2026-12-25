@@ -30,7 +30,7 @@ test('answer feedback is scoped, idempotent and keeps reasons after a retry',asy
   assert.equal(down.status,'ok');
   assert.match(JSON.stringify(down.card),/已记录：需改进/);
   assert.match(JSON.stringify(down.card),/不选也可以/);
-  assert.match(JSON.stringify(down.card),/跳过原因/);
+  assert.doesNotMatch(JSON.stringify(down.card),/跳过原因/);
   assert.match(JSON.stringify(down.card),/太基础\/浅/);
   assert.equal((await ratings.chooseReason({id,operator:'ou_a',chatId:'chat-a',messageId:'msg-a',reason:'fake'})).status,'invalid');
   const chosen=await ratings.chooseReason({id,operator:'ou_a',chatId:'chat-a',messageId:'msg-a',reason:'too_basic'});
@@ -47,24 +47,6 @@ test('answer feedback is scoped, idempotent and keeps reasons after a retry',asy
   assert.match(JSON.stringify(up.card),/已记录：.*有帮助/);
   assert.equal((await ratings.summary()).up,1);
   assert.equal((await ratings.summary()).down,0);
-});
-
-test('an unsatisfactory rating can skip reasons and keep the result recorded',async t=>{
-  const ratings=createAnswerFeedback({file:':memory:',crypt:xor});
-  t.after(()=>ratings.close());
-  const id=ratings.id();
-  await ratings.capture({
-    id,kind:'image',question:'生成一张皮肤屏障图',answer:'图已发送',chatId:'chat',requesterId:'ou_a',
-    cardMessageId:'msg',card:standaloneFeedbackCard({id,kind:'image'})
-  });
-  const down=await ratings.rate({id,operator:'ou_a',chatId:'chat',messageId:'msg',vote:'down'});
-  assert.match(JSON.stringify(down.card),/跳过原因/);
-  const skipped=await ratings.skipReason({id,operator:'ou_a',chatId:'chat',messageId:'msg'});
-  assert.equal(skipped.status,'ok');
-  assert.match(JSON.stringify(skipped.card),/原因不是必填/);
-  assert.doesNotMatch(JSON.stringify(skipped.card),/塑料感\/不写实/);
-  assert.equal((await ratings.summary()).down,1);
-  assert.equal((await ratings.detail({id,operator:'ou_a',admin:true})).record.reason,null);
 });
 
 test('visual kinds use visual reasons and notes remain encrypted until an authorized read',async t=>{
@@ -123,12 +105,6 @@ test('feedback callback returns an updated card only for the requester and origi
   assert.equal(down.toast.type,'success');
   assert.equal(down.card.type,'raw');
   assert.match(JSON.stringify(down.card.data),/科学性可疑/);
-  const skipped=await h['card.action.trigger']({
-    action:{value:{action:'feedback',id,v:'skip'}},operator:{open_id:'ou_a'},
-    context:{open_chat_id:'chat',open_message_id:'msg'}
-  });
-  assert.equal(skipped.toast.type,'success');
-  assert.match(JSON.stringify(skipped.card.data),/原因不是必填/);
   const saved=await h['card.action.trigger']({
     action:{value:{action:'feedback',id,v:'reason',r:'science'}},operator:{open_id:'ou_a'},
     context:{open_chat_id:'chat',open_message_id:'msg'}
