@@ -57,7 +57,7 @@ function feedbackResultText(result){
 async function feedbackCommand(question,ratings,{openId,who,member}){
   const command=question.match(/^\/反馈(统计)?(?:\s+([\s\S]*))?$/u);
   const arg=(command?.[1]?'统计':command?.[2]||'').trim();
-  if(!arg)return '结果送达后可点卡片末尾的「👍 有帮助 / 👎 需改进」。补充说明请回复「/反馈 反馈编号 具体说明」；负责人可私聊发送「/反馈 统计」查看汇总。';
+  if(!arg)return '结果送达后可点卡片末尾的「👍 有帮助 / 👎 需改进」。点需改进后原因不是必填，可以直接用自然语言继续说明；负责人可私聊发送「/反馈 统计」查看汇总。';
   if(arg==='统计'){
     if(member?.group||!who.admin)return '反馈统计仅限负责人在私聊查看。';
     const summary=await ratings.summary(),kinds=Object.entries(summary.byKind);
@@ -183,7 +183,7 @@ export function createScience({planCommands=false,books,appId,check=owner,read:f
       if(feedback && /^共享试拍反馈\s/.test(question))return await feedback(question.replace(/^共享/,'/'));
       if(feedback && /^\/试拍反馈(?:\s|$)/.test(question))return '请核对本话题任务编号。共享到团队请用「共享试拍反馈 Demo编号 成功 条件｜建议」。';
       if(question==='/new'){flow?.forget(openId);clear();return '已清空本次对话。请告诉我新的产品或选题方向。';}
-      if(/^\/(help|status)$/.test(question)) return (member?help.replace('本企业飞书文档','达尔肤目录内文档'):help)+(books?'\n可发「教材库状态」「查书目 药剂学」，也可直接提问。':'')+(brain?memoryHelp:'')+(openLibrary()?'\n/灵感 毛孔 查看待使用创意，/同步 重试未完成的状态回写':'')+'\n/交互 水滴在仿肤板上铺展 生成离线 3D 场景，私聊上传视频可拆解镜头\n/补充 只拍手部（问答执行中）\n试拍反馈用 /试拍反馈 任务编号 成功 复现条件｜观察和建议。共享到团队用「共享试拍反馈 Demo编号 成功 条件｜建议」。\n可发「任务编号 采用 原因」「任务编号 淘汰 原因」「查看依据 任务编号」或「重试同步 任务编号」。'+(ratings?'\n结果卡片末尾可评价有帮助或需改进；/反馈 反馈编号 说明 补充问题。':'');
+      if(/^\/(help|status)$/.test(question)) return (member?help.replace('本企业飞书文档','达尔肤目录内文档'):help)+(books?'\n可发「教材库状态」「查书目 药剂学」，也可直接提问。':'')+(brain?memoryHelp:'')+(openLibrary()?'\n/灵感 毛孔 查看待使用创意，/同步 重试未完成的状态回写':'')+'\n/交互 水滴在仿肤板上铺展 生成离线 3D 场景，私聊上传视频可拆解镜头\n/补充 只拍手部（问答执行中）\n试拍反馈用 /试拍反馈 任务编号 成功 复现条件｜观察和建议。共享到团队用「共享试拍反馈 Demo编号 成功 条件｜建议」。\n可发「任务编号 采用 原因」「任务编号 淘汰 原因」「查看依据 任务编号」或「重试同步 任务编号」。'+(ratings?'\n结果卡片末尾可评价有帮助或需改进；点需改进后原因可不选，可直接用自然语言说明。':'');
       if(brain && /^(?:确认|同意)(?:把这条经验|将这条经验)?(?:加入|记入|存入|共享到)团队记忆[。！!]*$/.test(question)){
         const item=drafts.get(who.actor);
         if(!item || item.until<Date.now())return '本话题没有你的有效草稿，请重新描述试拍情况。';

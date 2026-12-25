@@ -62,15 +62,20 @@ export function feedbackElements({id,kind='answer',state='initial'}){
   const k=defaults[kind]||'answer';
   if(state==='reasons'){
     return [
-      {tag:'markdown',element_id:'feedback_prompt',content:`**哪里需要改进？**\n可选择主要原因，或回复 \`/反馈 ${id} 具体说明\`。`},
-      ...rows(feedbackReasons(k),id)
+      {tag:'markdown',element_id:'feedback_prompt',content:'**已记录：需改进**\n下面只是可选标签，不选也可以。直接回复具体哪里有问题，或点“跳过”继续。'},
+      ...rows(feedbackReasons(k),id),
+      {
+        tag:'button',type:'default',width:'fill',element_id:'feedback_skip',
+        text:{tag:'plain_text',content:'跳过原因，直接继续'},
+        behaviors:[{type:'callback',value:{action:'feedback',id,v:'skip'}}]
+      }
     ];
   }
   if(state==='saved_up'){
     return [{tag:'markdown',element_id:'feedback_prompt',content:'已记录：**有帮助**。谢谢你的反馈。'}];
   }
   if(state==='saved_down'){
-    return [{tag:'markdown',element_id:'feedback_prompt',content:'已记录：**需改进**。我们会将这类问题用于后续优化。\n可回复 `/反馈 '+id+' 具体说明` 补充上下文。'}];
+    return [{tag:'markdown',element_id:'feedback_prompt',content:'已记录：**需改进**。原因不是必填，你可以直接用自然语言继续说明问题。'}];
   }
   return [
     {tag:'markdown',element_id:'feedback_prompt',content:'这次回答或生成结果有帮助吗？'},
@@ -107,7 +112,7 @@ export function withFeedbackState(card,{id,kind='answer',state='initial',reason=
   const elements=feedbackElements({id,kind,state});
   if(state==='saved_down'&&reason){
     const label=feedbackReasonLabel(kind,reason);
-    elements[0].content='已记录：**需改进**'+(label?' · '+label:'')+'。'+(reason==='other'?'\n可回复 `/反馈 '+id+' 具体说明` 补充上下文。':'');
+    elements[0].content='已记录：**需改进**'+(label?' · '+label:'')+'。原因不是必填，你可以直接用自然语言继续说明问题。';
   }
   next.body.elements.push(...elements);
   return next;

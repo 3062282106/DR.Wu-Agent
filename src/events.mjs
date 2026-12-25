@@ -254,9 +254,10 @@ export function handlers({ saveTrace,menuReply,appId,reply, report, respond, pro
           let result;
           if(v==='up'||v==='down')result=await ratings.rate({...base,vote:v});
           else if(v==='reason')result=await ratings.chooseReason({...base,reason:r});
+          else if(v==='skip')result=await ratings.skipReason(base);
           else return {toast:{type:'warning',content:'无法识别这个评价选项。'}};
           if(result.status==='ok'){
-            const content=v==='up'?'已记录：有帮助':v==='down'?'请选择主要问题':r==='other'?'已记录需改进，可回复 /反馈 补充说明':'已记录需改进';
+            const content=v==='up'?'已记录：有帮助':v==='down'?'已记录需改进，原因可不选':v==='skip'?'已记录需改进，可直接继续说明':'已记录需改进';
             return {toast:{type:'success',content},...(result.card?{card:{type:'raw',data:result.card}}:{})};
           }
           if(result.status==='forbidden')return {toast:{type:'warning',content:'仅原提问人可以评价这次回答。'}};
