@@ -11,7 +11,7 @@ const choiceTTL=10*60*1000;
 const help=[
   '群内请 @我。直接提完整需求会开启新讨论，回复已有消息或在同一话题内 @我可共同继续。',
   '发送「新开一个话题 + 需求」可分开讨论。没有引用时，我只从你参与过的本群话题中匹配。出现选项后，10 分钟内 @我并回复序号。',
-  '支持 /灵感 毛孔、/文献 视黄醇、/生图 第二个方向。/同步 请回复对应话题发送。群内只查项目目录，默认不沿用私聊偏好。'
+  '支持 /灵感 毛孔、/文献 视黄醇、/生图 第二个方向。/同步 请回复对应话题发送。群内只查项目目录，默认不沿用私聊偏好。结果末尾可评价；补充说明在本话题用 /反馈 反馈编号 说明。'
 ].join('\n')+memoryHelp+groupMemoryHelp+'\n回复正在执行的问答并 @我 /补充 新要求。试拍后用 /试拍反馈 任务编号 成功 复现条件｜实际观察（本话题），共享请用「共享试拍反馈」。。';
 const noHistory='没有找到对应的群话题。请回复之前的讨论并 @我，或重新说明完整需求。';
 const fresh=/^(?:\/new(?=\s|$)|(?:请|帮我)?新开(?:一个|个)?话题|新话题(?=[，,：:\s]|$))[，,：:\s]*/u;
@@ -108,7 +108,7 @@ export function groupRouter({appId,identify,getChat,getBot=botOpenId,store,repor
     const resend=/^(?:\/?补发(?:交互文件|图片)?|重新发送剩余图片|重试同步)(?:\s+DW-[a-f0-9]{8}-[a-f0-9]{3})?[。！!]*$/.test(text);
     const approval=/^(?:ok|好[的啊]?|可以|确认|同意|就按这个|按这个|开始做|开始生成|就这样|没问题)[！!。\s]*$/i.test(text);
     const action=approval || resend || brief!==null || text==='/同步' || /^(确认|同意).{0,10}团队记忆/.test(text);
-    const needsContext=approval || /^(?:任务状态|我的任务|查看依据|选题反馈|共享试拍反馈|\/试拍反馈|DW-[a-f0-9]{8}-|复核可行性|收藏这个|收藏当前|生成试拍|帮我生成试拍)/.test(text)||resend || /^\/补充(?:\s|$)/.test(text) || follow.test(text) || (brief!==null && /第[一二两三四五六七八1-8]|上面|继续|这个|刚才|之前|灵感\s*#?[1-8一二三四五六七八]/u.test(brief));
+    const needsContext=approval || /^(?:任务状态|我的任务|查看依据|选题反馈|共享试拍反馈|\/试拍反馈|DW-[a-f0-9]{8}-|复核可行性|收藏这个|收藏当前|生成试拍|帮我生成试拍)/.test(text)||resend || /^\/补充(?:\s|$)/.test(text) || /^\/反馈(?:统计)?(?:\s|$)/.test(text) || follow.test(text) || (brief!==null && /第[一二两三四五六七八1-8]|上面|继续|这个|刚才|之前|灵感\s*#?[1-8一二三四五六七八]/u.test(brief));
     if(forced && needsContext && action) return {notice:noHistory};
     if(!topic && !forced && !linked && (needsContext || (!action && text.length<=150 && fuzzy.test(text)))){
       const all=room.topics.filter(t=>t.people.includes(who)).sort((a,b)=>b.at-a.at);

@@ -30,6 +30,7 @@ const menuText={
   dw_demo:'可直接描述想解释的结构或过程，例如「画一张角质层结构剖面示意」或「做一个能拖动观察的液滴铺展动效」。'
 };
 import {traceRequest} from './performance.mjs';
+import {standaloneFeedbackCard} from './feedback-card.mjs';
 export function replyParts(text,limit=14000){
   const parts=[];
   let part='',bytes=0;
@@ -47,7 +48,7 @@ export function replyParts(text,limit=14000){
   if(part)parts.push(part);
   return parts;
 }
-export function handlers({ saveTrace,menuReply,appId,reply, report, respond, progressFor,deliverImage,video,gloss,schedule,routeGroup,supplement }) {
+export function handlers({ saveTrace,menuReply,appId,reply, report, respond, progressFor,deliverImage,video,gloss,schedule,routeGroup,supplement,ratings }) {
   const seen = new Map(),actions=new Map();
   return {
     'im.message.receive_v1': async ({ message: m, sender, tenant_key, app_id }) => {
@@ -94,26 +95,66 @@ export function handlers({ saveTrace,menuReply,appId,reply, report, respond, pro
           if(route.key){meta.topic=route.key;text=route.text;}
         }
         let sequence=0;
+        const receivedAt=now;
+        const feedbackToken=card=>{
+          const info=card?.answerMeta;
+          if(ping||!ratings||!info?.kind)return null;
+          return {id:ratings.id(),kind:info.kind,meta:info};
+        };
+        const recordFeedback=async(token,{question=text,answer='',delivery={}})=>{
+          if(!ratings||!token)return false;
+          try{
+            await ratings.capture({
+              id:token.id,kind:token.kind,question,answer,chatId:m.chat_id,requesterId:openId,
+              cardMessageId:delivery.messageId||'',card:delivery.card||null,
+              meta:{...token.meta,cardId:delivery.cardId||'',threadId:m.thread_id||'',elapsedMs:Date.now()-receivedAt}
+            });
+            return true;
+          }catch{report('feedback_save_failed');return false;}
+        };
+        const standaloneFeedback=async(token,{question=text,answer=''})=>{
+          if(!ratings||!token)return;
+          const card=standaloneFeedbackCard(token);
+          if(!await recordFeedback(token,{question,answer,delivery:{card}}))return;
+          try{
+            const result=await send('feedback-'+token.id,'interactive',card);
+            if(result?.code!==0)throw Error('feedback_card');
+            const messageId=result?.data?.message_id;
+            if(messageId)await ratings.bindMessage(token.id,messageId);
+          }catch{report('feedback_card_failed');}
+        };
         const sendImage=deliverImage?buffer=>{
           const index=sequence++;
           return deliverImage(buffer,(kind,type,body)=>send(index?kind+'-'+index:kind,type,body));
         }:undefined;
-        async function finish(content){
+        async function finish(content,options={}){
           if(ping){
             if((await send('ping','interactive',content))?.code!==0)throw Error('reply');
           }else{
             const chunks=replyParts(content.text||'');
-            const sent=progress && await progress.finish(chunks[0]);
             if(!chunks.length)return;
+            const token=options.rateable===false?null:feedbackToken(progress);
+            const embedded=Boolean(token&&chunks.length===1);
+            const sent=progress && await progress.finish(chunks[0],embedded?{feedback:{id:token.id,kind:token.kind}}:undefined);
+            let delivery={messageId:'',cardId:'',card:null};
+            if(sent){
+              const receipt=progress.receipt?.()||{};
+              delivery={messageId:receipt.messageId||'',cardId:receipt.cardId||'',card:progress.snapshot?.()||null};
+            }
             for(let i=sent?1:0;i<chunks.length;i++){
               const result=await send(i?'answer-'+i:'answer','text',{text:chunks[i]});
               if(result?.code!==0)throw Error('reply');
+              delivery.messageId=result?.data?.message_id||delivery.messageId;
+            }
+            if(token){
+              if(sent&&embedded)await recordFeedback(token,{answer:content.text,delivery});
+              else await standaloneFeedback(token,{answer:content.text});
             }
           }
           report(ping?'test_replied':'answer_replied');
         }
         if(ping) return await finish(healthCard());
-        if(route?.notice) return await finish({text:route.notice});
+        if(route?.notice) return await finish({text:route.notice},{rateable:false});
         if(supplement && /^\/补充(?:\s|$)/.test(text))return await finish({text:await supplement(openId,text.slice(3).trim(),meta)});
         if(unsupported){
           let item;
@@ -136,10 +177,17 @@ export function handlers({ saveTrace,menuReply,appId,reply, report, respond, pro
               live?.stage('已收到，正在定位试拍作品');
               live?.begin();
               let settled=false;
-              const settle=async value=>{
+              const settle=async(value,feedback=null)=>{
                 if(settled)return false;
                 settled=true;
-                return !!(await live?.finish(value));
+                const ok=!!(await live?.finish(value,feedback?{feedback}:undefined));
+                if(ok&&feedback){
+                  const receipt=live.receipt?.()||{};
+                  await recordFeedback(feedback,{question:cmd,answer:value,delivery:{
+                    messageId:receipt.messageId||'',cardId:receipt.cardId||'',card:live.snapshot?.()||null
+                  }});
+                }
+                return ok;
               };
               const post=async value=>{
                 if(await settle(value))return;
@@ -153,11 +201,15 @@ export function handlers({ saveTrace,menuReply,appId,reply, report, respond, pro
                 }
                 const answer=await respond(openId,cmd,live,undefined,{...meta,planTask:label==='生成试拍方案'?taskId:undefined,video:undefined,gloss:undefined});
                 const parts=replyParts(answer||'当前话题已失效。');
-                let n=await settle(parts[0])?1:0;
+                const embedded=feedbackToken(live)||(ratings?{id:ratings.id(),kind:label==='生成试拍方案'?'shoot_plan':'answer',meta:{}}:null);
+                const inline=embedded&&parts.length===1&&live?await settle(parts[0],embedded):false;
+                let n=inline?1:0;
+                if(!inline&&live)n=await settle(parts[0])?1:0;
                 for(const part of parts.slice(n)){
                   const res=await send(token+'-'+n++,'text',{text:part});
                   if(res?.code!==0)throw Error('delivery');
                 }
+                if(embedded&&!inline)await standaloneFeedback(embedded,{question:cmd,answer});
               };
               try{return await (schedule?schedule(scope,cmd,live,work,post):work());}
               catch(e){
@@ -192,6 +244,29 @@ export function handlers({ saveTrace,menuReply,appId,reply, report, respond, pro
       }catch{report('menu_failed');}
     },
     'card.action.trigger': async ({ action,operator,context }) => {
+      if(action?.value?.action==='feedback'){
+        if(!ratings)return {toast:{type:'warning',content:'评价功能暂不可用。'}};
+        const {id,v,r}=action.value;
+        const base={id,operator:operator?.open_id||'',chatId:context?.open_chat_id||'',messageId:context?.open_message_id||''};
+        if(!/^FB-[a-f0-9]{12}$/.test(String(id||''))||!base.operator||!base.chatId||!base.messageId)
+          return {toast:{type:'warning',content:'评价信息无效，请刷新消息后重试。'}};
+        try{
+          let result;
+          if(v==='up'||v==='down')result=await ratings.rate({...base,vote:v});
+          else if(v==='reason')result=await ratings.chooseReason({...base,reason:r});
+          else return {toast:{type:'warning',content:'无法识别这个评价选项。'}};
+          if(result.status==='ok'){
+            const content=v==='up'?'已记录：有帮助':v==='down'?'请选择主要问题':r==='other'?'已记录需改进，可回复 /反馈 补充说明':'已记录需改进';
+            return {toast:{type:'success',content},...(result.card?{card:{type:'raw',data:result.card}}:{})};
+          }
+          if(result.status==='forbidden')return {toast:{type:'warning',content:'仅原提问人可以评价这次回答。'}};
+          if(result.status==='expired')return {toast:{type:'warning',content:'这次评价已过期，可对新回答重新评价。'}};
+          return {toast:{type:'warning',content:'该评价选项已失效，请重试。'}};
+        }catch{
+          report('feedback_callback_failed');
+          return {toast:{type:'error',content:'反馈暂未保存，请稍后重试。'}};
+        }
+      }
       if(action?.value?.action==='workflow'){
         const item=actions.get(action.value.token);
         if(!item||item.openId!==operator?.open_id||(context?.open_chat_id&&context.open_chat_id!==item.chat))

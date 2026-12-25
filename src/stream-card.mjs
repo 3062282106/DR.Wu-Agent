@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import {feedbackElements} from './feedback-card.mjs';
 
 // Adapted from Finjix/lark-agent src/feishu/cards.ts and delivery.ts.
 // Keep the clock outside the answer. Preserve completed public steps, never tool arguments.
@@ -50,7 +51,7 @@ export function createProgress({api,send,patch,report,interval=1000}){
   let closed=false,failed=false,firstSent=false,firstText=false;
   const next=()=>({sequence:++seq,uuid:randomUUID()});
   const path=()=>({card_id:cardId});
-  let buttons=[],phaseAt=0,detail='',activity=0;
+  let buttons=[],phaseAt=0,detail='',activity=0,feedback=null,answerMeta={};
   function currentPhase(){
     if(!phaseAt)return phase;
     const elapsed=Math.floor((Date.now()-phaseAt)/1000);
@@ -63,6 +64,7 @@ export function createProgress({api,send,patch,report,interval=1000}){
    if(!live&&!failed&&buttons.length)card.body.elements.push({tag:'column_set',columns:buttons.map(({label,token})=>({
     tag:'column',width:'weighted',weight:1,elements:[{tag:'button',text:{tag:'plain_text',content:label},behaviors:[{type:'callback',value:{action:'workflow',token}}]}]
    }))});
+   if(!live&&!failed&&feedback?.id)card.body.elements.push(...feedbackElements(feedback));
    return card;
   };
   async function raw(card){
@@ -109,6 +111,12 @@ export function createProgress({api,send,patch,report,interval=1000}){
       config:{streaming_mode:false,summary:spec(false).config.summary}})}}));
   }
   return {
+    meta(value){
+      if(value&&typeof value==='object')answerMeta={...answerMeta,...value};
+    },
+    get answerMeta(){return answerMeta;},
+    receipt(){return {messageId:messageId||'',cardId:cardId||''};},
+    snapshot(){try{return last?JSON.parse(last):null;}catch{return null;}},
     buttons(items){buttons=items;},
     begin(){
       if(opening) return;
@@ -134,7 +142,7 @@ export function createProgress({api,send,patch,report,interval=1000}){
       pump();
     },
     fail(){failed=true;},
-    async finish(answer){
+    async finish(answer,options={}){
       if(!opening) return false;
       closed=true;
       clearInterval(clock);
@@ -145,6 +153,7 @@ export function createProgress({api,send,patch,report,interval=1000}){
       if(!answer || failed) steps=[];
       text=answer||'本次回答已停止，请检查飞书授权后重试。';
       if(!answer) failed=true;
+      if(!failed && options?.feedback?.id)feedback=options.feedback;
       try{
         if(cardId){await raw(spec(false,true));await shut();}
         await raw(spec(false,false));
