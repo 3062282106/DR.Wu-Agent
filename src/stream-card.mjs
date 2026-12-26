@@ -67,11 +67,15 @@ export function createProgress({api,send,patch,report,interval=1000}){
    if(!live&&!failed&&feedback?.id)card.body.elements.push(...feedbackElements(feedback));
    return card;
   };
-  async function raw(card){
+  async function raw(card,hasAnswer=false){
     const data=JSON.stringify(card);
     if(!cardId) checked(await patch({path:{message_id:messageId},data:{content:data}}));
     else checked(await api.card.update({path:path(),data:{...next(),card:{type:'card_json',data}}}));
     last=data;
+    if(hasAnswer&&firstText&&!failed&&!firstSent){
+      firstSent=true;
+      report('first_text_sent');
+    }
   }
   async function open(){
     try{
@@ -92,16 +96,16 @@ export function createProgress({api,send,patch,report,interval=1000}){
     if(!messageId || closed || writing || timer) return;
     const snapshot=spec(true),data=JSON.stringify(snapshot);
     if(data===last) return;
-    const delay=lastWrite+interval-Date.now();
+    // Don't queue the first answer behind the next routine clock refresh.
+    const gap=text&&!firstSent?Math.min(interval,250):interval;
+    const delay=lastWrite+gap-Date.now();
     if(delay>0){
       timer=setTimeout(()=>{timer=undefined;pump();},delay);
       return;
     }
     const isText=!!text;
     lastWrite=Date.now();
-    writing=raw(snapshot).then(()=>{
-      if(isText && !firstSent){firstSent=true;report('first_text_sent');}
-    }).catch(()=>{
+    writing=raw(snapshot,isText).catch(()=>{
       report('progress_update_failed');
       last=data;
     }).finally(()=>{writing=undefined;pump();});
@@ -137,7 +141,10 @@ export function createProgress({api,send,patch,report,interval=1000}){
     },
     text(value){
       if(closed || failed || !value) return;
-      if(!firstText){report('pi_first_text');firstText=true;}
+      if(!firstText){
+        report('pi_first_text');firstText=true;
+        clearTimeout(timer);timer=undefined;
+      }
       text=value;
       pump();
     },
@@ -155,15 +162,15 @@ export function createProgress({api,send,patch,report,interval=1000}){
       if(!answer) failed=true;
       if(!failed && options?.feedback?.id)feedback=options.feedback;
       try{
-        if(cardId){await raw(spec(false,true));await shut();}
-        await raw(spec(false,false));
+        if(cardId){await raw(spec(false,true),true);await shut();}
+        await raw(spec(false,false),true);
         report('progress_finished');
         return true;
       }catch{
         report('progress_finish_failed');
         buttons=[];
         try{
-          await raw(spec(false,false));
+          await raw(spec(false,false),true);
           report('progress_recovered');
           return true;
         }catch{

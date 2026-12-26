@@ -21,6 +21,8 @@ import {handoff,planIntent,saveIntent} from './workflow.mjs';
 const errors={
   review_failed:'画面修订后仍未通过视觉检查，未发送或标记已使用。可以换个观察角度重试。',
   pi_failed:'本轮模型未返回完整答复，请稍后重试。',
+  pi_busy:'模型服务暂时限流，请稍后再试。',
+  pi_quota:'模型服务提示额度已用完，请联系负责人核对可用额度。',
   pi_network:'机器人连接模型服务时网络中断。请稍后重试，若持续出现，请让管理员检查运行电脑的网络和代理节点。',
   bad_scene:'交互场景未生成，请说明主体、起始状态和期望变化后重试。未更新创意状态。',
   idea_pending:'这条灵感已生成过 Demo，正在等待同步。请用 /灵感 选择其他方向。',
@@ -482,6 +484,10 @@ export function createScience({planCommands=false,books,appId,check=owner,read:f
         payload.ideaHistory=ideas;
         if(previousConcepts?.length)payload.previousConcepts=previousConcepts;
       }
+      if(books&&!memory.history.length&&!restricted&&!specified.length&&!planCommand&&!who.video){
+        const seed=await timed('topic_seed',()=>research.seedTopic()).catch(()=>undefined);
+        if(seed)payload.topicEvidence=seed;
+      }
       progress?.stage('正在分析问题，选择资料和方法');
       let streamed=false;
       const request=()=>ask(payload,value=>{
@@ -499,16 +505,17 @@ export function createScience({planCommands=false,books,appId,check=owner,read:f
       if(research.blocked) throw new Error('retrieval_stopped');
       if(!await verify()){clear();return;}
       const docs=[...research.refs.values()],failures=[...research.failures];
+      const papers=research.relevantPapers(answer);
       if(failures.length){
         clear();
         report('source_unavailable');
-        if(!docs.length&&!research.papers.size&&!research.bookRefs.size){
+        if(!docs.length&&!papers.length&&!research.bookRefs.size){
           progress?.fail();
           return '本轮没有读到飞书正文，未生成产品结论。请检查文档权限或登录状态。涉及资料：'+failures.join('、');
         }
       }
       report('pi_answered');
-      const evidence=[...research.papers.values(),...research.pages.values()]
+      const evidence=[...papers,...research.pages.values()]
         .map(p=>'检索线索 '+p.cite+' '+String(p.title||'').slice(0,125)+' · '+p.url);
       const teamLines=[...research.teamRefs.values()].map(x=>x.cite+' '+x.title+' · '+x.kind+' · '+x.version+' '+x.locator+' '+x.url);
       evidence.push(...teamLines.map(x=>'团队资料 '+x));
@@ -535,7 +542,6 @@ export function createScience({planCommands=false,books,appId,check=owner,read:f
       const brandRefs=sourceLines(docs.filter(d=>permitted(d.source)));
       const refs=sourceLines(docs.filter(d=>!permitted(d.source)));
       const webRefs=[...research.pages.values()].map(w=>w.cite+' '+w.title+'\n'+w.url).join('\n');
-      const papers=[...research.papers.values()];
       const cited=papers.filter(p=>answer.includes(p.cite));
       const paperRefs=(cited.length?cited:papers).map(d=>{
         const meta=[d.source,d.locator,d.journal,d.date,d.doi&&'DOI '+d.doi,d.preprint?'预印本·未经同行评议':null,d.readScope||(d.fullSource?'核对过正文摘录':d.source==='Wiki 关联论文'?'专题线索，待核原文':d.truncated?'摘要节选':'摘要')].filter(Boolean);

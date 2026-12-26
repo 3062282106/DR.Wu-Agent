@@ -21,7 +21,10 @@ export function followupCache(rows){
  function stats(list){
   const sum=k=>list.reduce((n,s)=>n+(s[k]||0),0);
   const read=sum('read'),total=read+sum('input')+sum('write');
-  return {calls:list.length,read,total,percent:total?Number((read*100/total).toFixed(2)):null};
+  const measured=list.filter(s=>(s.read||0)+(s.input||0)+(s.write||0)>0);
+  const hits=measured.filter(s=>s.read>0).length;
+  return {calls:list.length,hits,measured:measured.length,hitPercent:measured.length?Number((hits*100/measured.length).toFixed(2)):null,
+   read,total,uncached:total-read,percent:total?Number((read*100/total).toFixed(2)):null};
  }
  return {turns:valid.length,initial:stats(steps.filter(s=>s.first)),continuation:stats(steps.filter(s=>!s.first)),all:stats(steps)};
 }

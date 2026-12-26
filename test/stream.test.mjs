@@ -32,6 +32,13 @@ function setup(overrides={}){
   const progress=createProgress({api,send,patch,report,interval:0,...overrides});
   return {progress,calls,reports,api,report,patch};
 }
+test('a short answer finalized before a delayed refresh counts its first successful delivery once',async()=>{
+ const {progress:p,reports}=setup({interval:10000});
+ p.begin();p.stage('正在分析');await tick();
+ p.stage('核对');p.text('简短结论');
+ assert.equal(await p.finish('简短结论'),true);
+ assert.equal(reports.filter(x=>x==='first_text_sent').length,1);
+});
 test('initial acknowledgement, cumulative text, links and finalized stream are ordered',async()=>{
   const {progress:p,calls}=setup();
   p.begin();p.stage('正在分析');await tick();

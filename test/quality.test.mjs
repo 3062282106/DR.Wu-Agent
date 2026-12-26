@@ -10,6 +10,42 @@ import {describe,selectAssets} from '../src/visual-assets.mjs';
 import {extractStudy} from '../src/study-evidence.mjs';
 import {cases,review,plan} from '../eval/communication.mjs';
 import {createAnswerFeedback} from '../src/feedback.mjs';
+import {chatInput,piResult} from '../src/agent.mjs';
+test('quota and throttling are distinguished without repeating the provider error text',()=>{
+ assert.throws(()=>piResult({stopReason:'error',errorMessage:'usage_limit_reached private'}),{message:'pi_quota'});
+ assert.throws(()=>piResult({stopReason:'error',errorMessage:'HTTP 429 Too Many Requests private'}),{message:'pi_busy'});
+});
+import {openingEvidence} from '../src/wiki.mjs';
+test('a cache read on a request does not imply all its tokens were cached',()=>{
+ const stats=followupCache([{conversationTurn:2,steps:[{first:true,input:990,read:10},{first:false,input:12,read:0}]}]);
+ assert.equal(stats.initial.hitPercent,100);assert.equal(stats.initial.percent,1);
+ assert.equal(stats.all.hitPercent,50);assert.equal(stats.all.uncached,1002);
+});
+test('chat packs the changing request last and keeps all substantive history and preferences',()=>{
+ const common={sources:[{id:'a'}],history:[{turn:1,question:'甲',answer:'原文'}],specified:false};
+ const payload={requestedFormat:'three',...common,preferences:{tone:'clinical'},question:'继续',pendingVisual:true,teamMemory:[],summary:[],timeline:[{turn:1,quote:'保留'}]};
+ const data=JSON.parse(chatInput(payload));
+ assert.deepEqual(Object.keys(data).slice(0,3),['specified','sources','history']);
+ assert.equal(Object.keys(data).at(-1),'question');
+ const {teamMemory,summary,...rest}=payload;
+ assert.deepEqual(data,rest);
+ assert.deepEqual(payload.summary,[]);
+});
+test('a loss of permission never leaves a visual tool stub or changes unrelated tool order',()=>{
+ const tools=visual=>createResearch({books:{},visual,question:'能展开吗'}).tools.map(t=>t.name);
+ const a=tools(undefined),b=tools(()=>{});
+ assert.ok(!a.includes('visual_demo'));assert.ok(b.includes('visual_demo'));
+ assert.deepEqual(b.slice(0,a.length),a);
+});
+test('topic seeding skips nonmatching, source-limited and editorial requests and uses actual excerpts',()=>{
+ const page={topic:{id:'aging',title:'光老化',aliases:['抗衰'],keywords:[]},figures:[],
+  refs:[1,2,3].map(n=>({id:'PMC'+n,doi:'d'+n,excerpt:'literal '+n,loc:'摘要'})),
+  analysis:{comparison:{refs:[1,2]},findings:[{text:'conclusion',refs:[3]}]}};
+ assert.deepEqual(openingEvidence('抗衰还有什么值得讲的？',[page]).map(r=>r.excerpt),['literal 1','literal 2']);
+ for(const q of ['抗衰方向，先不查资料','只用这篇说抗衰方向','基于飞书的抗衰选题','保湿方向','抗衰方向改写成口播']){
+  assert.deepEqual(openingEvidence(q,[page]),[]);
+ }
+});
 test('cache denominators omit the entire opening exchange and legacy requests',()=>{
  const a={first:true,input:10,read:30,write:10},b={first:false,read:100};
  const f=followupCache([{steps:[b]},{conversationTurn:1,steps:[a,b]},{conversationTurn:2,steps:[a,b]}]);

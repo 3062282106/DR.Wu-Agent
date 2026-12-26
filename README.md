@@ -161,8 +161,10 @@ Pi 按需使用 `foundation_search` 联查两个本机库，按 PMCID 或 DOI �
 | `node scripts/wiki.mjs --audit` | 离线比对候选增减、选读版本和跨研究分歧。查看 local/wiki/review.md 和 audit-history.jsonl。完整刷新时可给 refresh-wiki.mjs 加 --check-notices，发布仍须显式 --publish。 |
 | `node scripts/visual-assets.mjs` | 从缓存配图及原图注生成 output/science-images/科学视觉索引.csv 与 assets.json。标尺、成像方式、样本和结构仅作为识别线索。 |
 | `node scripts/evaluate.mjs` | 按匿名差评类别匹配 eval/communication.mjs 的业务回归题。--badcases 只列相关题，--answers=文件 接受题号到答复文本的 JSON 对象。结果写入 output/science-review.json，程序仅筛查表达问题，科学性及视觉质量需人工复核。 |
-| `node scripts/diagnostics.mjs` | 最近 100 条请求中，仅对已标记的同话题第二轮及以后计算缓存读取量占输入、读取、写入总量的比例，分开显示回答首调和轮内续调。 |
-| `node scripts/benchmark-chat.mjs` | 合成话题真实调用 Pi，消耗模型额度。默认六轮，--style 使用四轮风格题，加 --one 只试首题。不向飞书发送消息。 |
+| `node scripts/diagnostics.mjs` | 最近 100 条请求中，仅对已标记的同话题第二轮及以后计算缓存指标。hitPercent 表示有缓存读取的调用比例，percent 按输入 token 加权。首调与轮内续调分列。pre、modelEvent、firstText、visible 分别查看请求准备、模型首事件相对发起模型请求的等待、首段文本和飞书首次成功显示正文的时间。 |
+| `node scripts/benchmark-chat.mjs` | 合成话题真实调用 Pi，消耗模型额度。默认六轮，--style 使用四轮风格题，加 --one 只试首题。--compare 用六轮相同题目测试选方向、工具清单切换和原文检索。使用模拟身份，不向飞书发送消息，首段计时不含客户端显示。 |
+
+新增的选题资料只在首次开放式讨论、匹配本机专题时按需带入最多两段有来源的原文。受限问题、明确不查资料、指定来源和后续追问跳过预取。未采用的预取论文不列入回答的引用。保留 Pi 原生工具定义和会话隔离，常用工具在前，按需工具在后，当前问题放在历史之后。对比性能时应同时看未复用的输入量、首段时间和回答质量，不以增加上下文换取更高命中率。
 
 以上均按需手动运行。聊天中本地原文检索在工作线程执行，公开论文检索成功结果短暂复用，引用编号按请求分配。study_evidence 仅按本轮论文编号提取候选原句，需核对人群、组别及统计口径。撤稿或关注声明涉及的论文退出自动选读及配图候选，勘误需按通知复核。已发布的云端静态页面不会随本地更新自动改动。
 

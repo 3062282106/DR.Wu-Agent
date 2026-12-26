@@ -6,7 +6,7 @@ const list=existsSync(file)?readFileSync(file,'utf8').split('\n').flatMap(l=>{tr
 const rows=list.map(({group,at,ms,counts})=>({
  time:at,channel:group?'group':'private',total:ms.end,first:ms.first_text_sent,
  init:counts.pi_init_ms,loop:counts.pi_loop_ms,tools:counts.tool_calls,cache:counts.cache_read,
- status:Object.keys(ms).filter(k=>/failed$|^pi_network$|^pi_auth$|^pi_timeout$|^retrieval_stopped$/.test(k)).join(',')||
+ status:Object.keys(ms).filter(k=>/failed$|^pi_(network|auth|busy|quota|timeout)$|^retrieval_stopped$/.test(k)).join(',')||
  (ms.answer_replied!=null?'delivered':'other')
 }));
 console.table(rows.slice(-12));
@@ -17,8 +17,14 @@ function summary(key){
 summary('first');summary('total');
 import {followupCache} from '../src/performance.mjs';
 const f=followupCache(list);
+console.log('hitPercent 为有缓存读取的调用比例，percent 为已复用的输入 token 比例，uncached 含写入。');
 console.log('仅同话题第 2 轮起，排除旧版无轮次记录，共',f.turns,'轮');
 console.table({'每轮首调':f.initial,'轮内续调':f.continuation,'续聊合计':f.all});
+const samples=list.filter(x=>x.conversationTurn>=2&&x.ms?.pi_prompt!=null);
+if(samples.length)console.table(samples.slice(-12).map(({conversationTurn,ms,counts})=>({
+ turn:conversationTurn,pre:ms.pi_prompt,modelEvent:ms.pi_first_event==null?null:ms.pi_first_event-ms.pi_prompt,
+ firstText:ms.pi_first_text,visible:ms.first_text_sent,tools:counts.tool_calls||0,excerpts:counts.topic_excerpts||0
+})));
 const recent=rows.slice(-5).filter(x=>x.status.includes('pi_network'));
 if(recent.length>=2)console.warn('最近五次中出现多次模型网络故障，建议检查网络。');
 
