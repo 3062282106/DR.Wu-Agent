@@ -32,7 +32,7 @@ export async function renderSet({brief,context,question,preferences,dynamic,ask,
      progress?.stage(scene.mode==='plug-pair'?'3/4 正在打包双视野与同步定位线':'3/4 正在打包 '+scene.objects.length+' 个物体和动画');
      file=await sceneFile(scene);
      }
-    }catch(e){if(['pi_network','pi_auth','pi_timeout','image_failed'].includes(e.message))throw e;throw Object.assign(Error('bad_scene'),{reason:e.reason})}
+    }catch(e){if(['pi_network','pi_auth','pi_timeout','pi_busy','pi_quota','image_failed'].includes(e.message))throw e;throw Object.assign(Error('bad_scene'),{reason:e.reason})}
    }else{
     try{file=await generate({...input,previous:previous??study?.jpeg,study:!!study});}
     catch(e){throw Error(e.message==='image_large'?'image_large':'image_failed')}
@@ -41,11 +41,12 @@ export async function renderSet({brief,context,question,preferences,dynamic,ask,
    if(playback&&review){
     onReview?.();
     progress?.stage('4/4 本地试播，检查页面能否运行');
+    stage('trial_start');
     try{await (await import('./review.mjs')).frames(file,progress,true,onCover)}
     catch(e){
      if(e.message==='render_error')throw Object.assign(Error('bad_scene'),{reason:'页面渲染异常'});
      notes.add(e.message==='still'?'抽样帧相似，请拖动进度条确认变化。':'本机未完成试播，请打开文件确认。');
-    }
+    }finally{stage('trial_finish')}
    }
    if(review&&!quick&&!playback){
     onReview?.();

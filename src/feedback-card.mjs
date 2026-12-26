@@ -2,14 +2,16 @@
 // identifiers or answer text in callback values.
 const common=[
   ['off_topic','偏题/偏方向'],['too_basic','太基础/浅'],['evidence','依据可疑'],
-  ['misaligned','没对齐需求'],['unclear','表达不清'],['other','其他']
+  ['misaligned','没对齐需求'],['unclear','表达不清'],['other','其他'],
+  ['style','AI 味重'],['incorrect','事实有误'],['latency','等得太久']
 ];
 const reasonsByKind={
   answer:common,
   research:common,
   topic:[
     ['too_basic','太基础/浅'],['repetitive','方向重复'],['evidence','依据不足'],
-    ['off_topic','偏题/偏方向'],['hard_visual','不好呈现'],['other','其他']
+    ['off_topic','偏题/偏方向'],['hard_visual','不好呈现'],['other','其他'],
+    ['style','AI 味重'],['incorrect','事实有误'],['latency','等得太久']
   ],
   image:[
     ['misaligned','没对齐需求'],['science','科学性可疑'],['unclear','画面看不清'],
@@ -17,7 +19,8 @@ const reasonsByKind={
   ],
   three:[
     ['misaligned','没对齐需求'],['science','科学性可疑'],['unclear','看不清变化'],
-    ['fake','塑料感/不写实'],['slow','动效太慢'],['other','其他']
+    ['fake','塑料感/不写实'],['slow','动效太慢'],['other','其他'],
+    ['latency','等得太久'],['motion','运动不合理'],['framing','主体被遮挡']
   ],
   video:[
     ['off_topic','偏题/偏方向'],['missed','漏了关键画面'],['fake','推断画面外'],

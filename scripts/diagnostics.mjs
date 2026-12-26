@@ -3,8 +3,12 @@ import {readFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 const file=join(home,'requests.jsonl');
 const list=existsSync(file)?readFileSync(file,'utf8').split('\n').flatMap(l=>{try{return [JSON.parse(l)]}catch{return []}}).slice(-100):[];
+const duration=(start,end)=>Number.isFinite(start)&&Number.isFinite(end)&&end>=start?end-start:undefined;
 const rows=list.map(({group,at,ms,counts})=>({
  time:at,channel:group?'group':'private',total:ms.end,first:ms.first_text_sent,
+ receipt:ms.progress_sent,prepare:ms.pi_prompt,firstEvent:duration(ms.pi_prompt,ms.pi_first_event),
+ untilText:duration(ms.pi_prompt,ms.pi_first_text),sendText:duration(ms.pi_first_text,ms.first_text_sent),
+ scene:duration(ms.scene_design,ms.scene_design_validate),playback:duration(ms.trial_start,ms.trial_finish),
  init:counts.pi_init_ms,loop:counts.pi_loop_ms,tools:counts.tool_calls,cache:counts.cache_read,
  status:Object.keys(ms).filter(k=>/failed$|^pi_(network|auth|busy|quota|timeout)$|^retrieval_stopped$/.test(k)).join(',')||
  (ms.answer_replied!=null?'delivered':'other')
@@ -14,7 +18,9 @@ function summary(key){
  const a=rows.filter(r=>r.status==='delivered').map(r=>r[key]).filter(Number.isFinite).sort((a,b)=>a-b);
  if(a.length)console.log(key,'ms',a.length,'samples, p50',a[Math.ceil(a.length*.5)-1],'p95',a[Math.ceil(a.length*.95)-1]);
 }
-summary('first');summary('total');
+console.log('按已交付的请求统计，缺少时间戳的环节不计入。各项可能重叠。');
+console.log('receipt 进度卡送达，prepare 模型请求前，firstEvent 模型首事件，untilText 请求到首段正文（含工具），sendText 正文到卡片，first 端到端首段正文。');
+for(const key of ['receipt','prepare','firstEvent','untilText','sendText','first','scene','playback','total'])summary(key);
 import {followupCache} from '../src/performance.mjs';
 const f=followupCache(list);
 console.log('hitPercent 为有缓存读取的调用比例，percent 为已复用的输入 token 比例，uncached 含写入。');

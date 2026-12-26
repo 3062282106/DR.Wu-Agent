@@ -1,4 +1,6 @@
+import {mosaicGeometry} from './mosaic.mjs';
 import {organicGeometry,tissueFinish} from './organic.mjs';
+import {background,macroLens} from './studio.mjs';
 import {replicaMaps} from './skin-texture.mjs';
 import * as T from 'three';
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -27,33 +29,40 @@ if(surfaceView&&!subject.endFormula&&!subject.formula?.split(/\s+/).includes('t'
  renderer.shadowMap.needsUpdate=true;
 }
 const scene=new T.Scene(),camera=new T.OrthographicCamera(-5,5,3,-3,.01,100);
-const backdrop=document.createElement('canvas');backdrop.width=backdrop.height=512;
-const ctx=backdrop.getContext('2d'),gradient=ctx.createRadialGradient(250,195,20,250,195,365);
-gradient.addColorStop(0,'#496761');gradient.addColorStop(.62,'#203e40');gradient.addColorStop(1,'#0c2026');
-ctx.fillStyle=gradient;ctx.fillRect(0,0,512,512);
-scene.background=new T.CanvasTexture(backdrop);scene.background.colorSpace=T.SRGBColorSpace;
+const tissue=data.objects.some(o=>o.finish==='tissue');
+const tessellated=data.objects.some(o=>o.shape==='mosaic');
+const network=data.objects.filter(o=>o.shape==='fiber').length>=3;
+const dark=data.backdrop?data.backdrop==='dark':tissue||data.sweep;
+scene.background=background(dark);
 const grain=new Uint8Array(512*512);let seed=17;
 for(let i=0;i<grain.length;i++){seed=seed*16807%2147483647;grain[i]=seed%256;}
 const bump=new T.DataTexture(grain,512,512,T.RedFormat);
-bump.wrapS=bump.wrapT=T.RepeatWrapping;bump.repeat.set(2,2);bump.needsUpdate=true;
-const soft=new T.DirectionalLight(0xe5f5ff,.38);soft.position.set(4,1,6);scene.add(soft);
-const rim=new T.DirectionalLight(0xd4faff,1.2);rim.position.set(2,3,-4);scene.add(rim);
+bump.wrapS=bump.wrapT=T.RepeatWrapping;bump.repeat.set(2,2);
+bump.generateMipmaps=true;bump.minFilter=T.LinearMipmapLinearFilter;bump.magFilter=T.LinearFilter;bump.needsUpdate=true;
+const soft=new T.DirectionalLight(0xe9edff,tissue?.16:.34);soft.position.set(4,1,6);scene.add(soft);
+const rim=new T.DirectionalLight(0xf7eeff,tissue?2.55:1.12);rim.position.set(2,3,-4);scene.add(rim);
 if(surfaceView){
  rim.color.set(0xffece1);rim.intensity=.69;rim.position.set(2,3,-6);
  soft.intensity=.27;
 }
-const env=new T.PMREMGenerator(renderer);
-scene.environment=env.fromScene(new RoomEnvironment(),.04).texture;
-scene.environmentIntensity=.36;
-const lamp=new T.DirectionalLight(0xfff3e6,1.65);
+const diffuseOnly=data.objects.every(o=>o.finish==='tissue'&&o.shape!=='cap');
+if(!diffuseOnly){
+ const env=new T.PMREMGenerator(renderer);
+ const room=new RoomEnvironment();
+ scene.environment=env.fromScene(room,.04).texture;
+ room.dispose();env.dispose();
+ scene.environmentIntensity=tissue?.18:.32;
+}
+const lamp=new T.DirectionalLight(0xfff4eb,tissue?2.12:1.75);
 if(surfaceView){lamp.position.set(-6,4,-2);lamp.intensity=1.94;}
-else lamp.position.set(-3,7,4);
+else lamp.position.set(-4.8,6,3.8);
 lamp.castShadow=true;
-lamp.shadow.mapSize.set(2048,2048);lamp.shadow.normalBias=.009;
+const resolution=diffuseOnly&&canvas.clientWidth<800?1024:2048;
+lamp.shadow.mapSize.set(resolution,resolution);lamp.shadow.normalBias=.009;
 lamp.shadow.bias=-.00012;
 Object.assign(lamp.shadow.camera,{left:-9,right:9,top:9,bottom:-9});
 lamp.shadow.camera.updateProjectionMatrix();
-scene.add(lamp,new T.HemisphereLight(0xf9ffff,0xaf9588,.43));
+scene.add(lamp,new T.HemisphereLight(0xfffaf7,0xb4a6a5,diffuseOnly?.48:tissue?.22:.38));
 function geometry(k){
  if(k==='field'){const g=new T.BoxGeometry(1,1,1,segments,1,segments);return g;}
  if(k==='cap')return new T.LatheGeometry(Array.from({length:41},(_,i)=>new T.Vector2(i/40,1-i/40)),80);
@@ -246,17 +255,18 @@ const tags=[];let profiling=false;
 const objects=data.objects.map((o,index)=>{
  const water=o.finish==='water'||o.shape==='cap';
  const material=o.shape==="cap"?dropMaterial(o):new T.MeshPhysicalMaterial({color:o.color,vertexColors:o.shape==='pore',roughness:water?.035:o.finish==='skin'?.56:o.finish==='matte'?.72:.23,
-  metalness:o.finish==='metal'?.86:0,clearcoat:water?1:0,transmission:water?.88:0,ior:1.333,thickness:water?1.35:0,bumpMap:o.finish==="matte"?bump:null,bumpScale:.06,side:water?T.FrontSide:T.DoubleSide});
+  metalness:o.finish==='metal'?.86:0,clearcoat:water?1:0,transmission:water?.88:0,ior:1.333,thickness:water?1.35:0,bumpMap:o.finish==="matte"?bump:null,bumpScale:.003,side:water?T.FrontSide:T.DoubleSide});
  if(o.finish==='skin'&&!water)skinMaterial(material);
  const contact=o.shape==='cap'&&!o.rotate.some(Boolean)&&data.objects.some(k=>k.shape==='slab'&&Math.abs(k.at[1]+k.size[1]/2-o.at[1])<.005&&o.at[1]===o.to[1])?footprint():null;
- const roughness=o.roughness??(o.finish==='tissue'?.84:material.roughness);
+ const roughness=o.roughness??(o.finish==='tissue'?(o.shape==='fiber'?.53:o.shape==='sheet'?.61:.72):material.roughness);
  if(!water){
   material.roughness=roughness;
   if(data.sweep||o.endRoughness!=null||(!organicFinish(o)&&o.roughness!=null))stripLight(material);
  }
  if(coats.length)coating(material);
- const organic=['cell','sheet','fiber'].includes(o.shape);
- const geo=organic?organicGeometry(o,index):geometry(o.shape);
+ const organic=['mosaic','cell','sheet','fiber'].includes(o.shape);
+ const geo=o.shape==='mosaic'?mosaicGeometry(o,index):organic?organicGeometry(o,index):geometry(o.shape);
+ if(organic&&o.finish==='tissue'&&geo.hasAttribute('color'))material.vertexColors=true;
  if(o.finish==='tissue'&&!water)tissueFinish(material,geo,o,index);
  const mesh=new T.Mesh(geo,material);
  let edge;
@@ -396,14 +406,15 @@ lightWidth.value=Math.max(.01,dim.x,dim.z);
 lightCenter.value.copy(c);
 if(data.sweep){
  const plane=new T.PlaneGeometry(lightWidth.value*8,lightWidth.value*8);
- const stage=new T.Mesh(plane,new T.MeshStandardMaterial({color:0x153633,roughness:.78,bumpMap:bump,bumpScale:.018}));
+ const stage=new T.Mesh(plane,new T.MeshStandardMaterial({color:dark?0x292932:0xdedee2,roughness:.78,bumpMap:bump,bumpScale:.002}));
  stage.rotation.x=-Math.PI/2;stage.position.set(c.x,bounds.min.y-.002,c.z);
  stage.receiveShadow=true;scene.add(stage);
 }
 const controls=new OrbitControls(camera,canvas);controls.target.copy(c);controls.enablePan=false;
 const macro=$('#macro');
 const caps=data.objects.filter(o=>o.shape==='cap');
-const autoClose=surfaceView||caps.length===1&&data.objects.length===2&&!caps[0].rotate.some(Boolean)&&data.objects.some(o=>o.shape==='slab'&&o.finish==='skin');
+const volumeView=tissue&&!coats.length&&!data.sweep&&!caps.length;
+const autoClose=volumeView||surfaceView||caps.length===1&&data.objects.length===2&&!caps[0].rotate.some(Boolean)&&data.objects.some(o=>o.shape==='slab'&&o.finish==='skin');
 // Fit the whole trajectory, including the arc above the equator for tall drops.
 function projectedExtent(o){
  const extent=new T.Vector2();
@@ -425,13 +436,19 @@ function projectedExtent(o){
  }
  return extent;
 }
-const extent=autoClose&&!surfaceView?projectedExtent(caps[0]):null;
-const defaultClose=autoClose&&data.framing!=='full'&&(!surfaceView||data.framing==='macro'||
-  (subject.shape==='field'&&!subject.tag&&(!subject.profile||subject.endFormula||subject.formula.split(/\s+/).includes('t'))));
+const extent=autoClose&&!surfaceView&&!volumeView?projectedExtent(caps[0]):null;
+const defaultClose=autoClose&&data.framing!=='full'&&(volumeView?(data.framing==='macro'||network&&!tags.length):
+  !surfaceView||data.framing==='macro'||(subject.shape==='field'&&!subject.tag&&(!subject.profile||subject.endFormula||subject.formula.split(/\s+/).includes('t'))));
 let closeUp=defaultClose;
 const target=surfaceView?new T.Vector3(...subject.at):c;
 function focus(){
- if(surfaceView){
+ if(volumeView){
+  const fill=tessellated?4.7:network?3.95:3.04;
+  const span=Math.max(dim.x,.65*dim.y,.55*dim.z,.01);
+  const mosaic=subject?.shape==='mosaic';
+  const cover=mosaic?Math.max(camera.right*2.27/dim.x,camera.top*2.27/(dim.z*Math.max(.4,Math.abs(data.camera[1])/Math.hypot(...data.camera)))):0;
+  camera.zoom=closeUp?T.MathUtils.clamp(cover||fill*camera.right/span,1.34,tessellated?4.6:network?4.1:3.1):1;
+ }else if(surfaceView){
   camera.position.sub(controls.target);
   controls.target.copy(closeUp?target:c);
   camera.position.add(controls.target);
@@ -458,7 +475,21 @@ function fit(){
  if(autoClose)focus();
 }
 fit();new ResizeObserver(()=>{fit();dirty=true}).observe(canvas);
-const duration=8500;let playing=true,start=null,dirty=true;controls.addEventListener("change",()=>dirty=true);
+const duration=(data.seconds??8.5)*1000;let playing=true,start=null,dirty=true;controls.addEventListener("change",()=>dirty=true);
+const labels=$('#labels');
+labels.hidden=!tags.length;
+labels.onclick=()=>{
+ const group=$('#tags');
+ group.hidden=!group.hidden;
+ labels.textContent=group.hidden?'显示标注':'隐藏标注';
+ dirty=true;
+};
+const grayscale=hex=>{
+ const rgb=hex.slice(1).match(/../g).map(c=>parseInt(c,16));
+ return Math.max(...rgb)-Math.min(...rgb)<8;
+};
+const mono=data.optics==='reflectance'||(!data.optics&&dark&&tessellated&&data.objects.every(o=>grayscale(o.color)&&!o.endColor));
+const lens=volumeView&&!data.objects.some(o=>o.finish==='water'||o.profile)?macroLens(renderer,scene,camera,network&&dark,mono):null;
 function toggle(b){playing=b;play.textContent=b?'暂停':+range.value===1000?'重播':'播放';}
 let comparing=false,resume=false;
 const compare=$('#compare');
@@ -495,7 +526,8 @@ function render(now){
   const direction=camera.position.clone().sub(c).normalize();
   const scale=1.25/Math.max(.04,direction.y);
   lightPosition.value=-(direction.x*(-.22)+direction.z*.975)*scale+(data.sweep?(t-.5)*.72:0);
-  if(!coats.length)renderer.render(scene,camera);
+  if(lens)lens(c,Math.max(dim.x,dim.y,dim.z),Math.max(dim.z,dim.y*.45));
+  else if(!coats.length)renderer.render(scene,camera);
   else{
    const {clientWidth:w,clientHeight:h}=canvas;
    layer.pass.value=t;
@@ -513,7 +545,7 @@ function render(now){
    renderer.setViewport(0,0,w,h);
   }
   const cue=data.cues?.filter(x=>x.at<=t).at(-1)?.text;
-  $('#cue').textContent=comparing?'初始状态　松开返回当前画面':(t===1?'结束':'观察')+'　'+(cue||(t===1?data.after:data.before+' → '+data.after));
+  $('#cue').textContent=comparing?'初始状态　松开返回当前画面':(cue||(t===1?data.after:data.before+' → '+data.after));
   const boxes=[];
   for(const {mesh,el} of tags){
    const pos=mesh.position.clone().project(camera);
@@ -521,10 +553,11 @@ function render(now){
    if(el.hidden)continue;
    const half=el.offsetWidth/2+6;
    const x=T.MathUtils.clamp((pos.x+1)*canvas.clientWidth/2,half,canvas.clientWidth-half);
-   let y=Math.max(34,(1-pos.y)*canvas.clientHeight/2-18);
+   const base=(1-pos.y)*canvas.clientHeight/2;
+   let y=base-23;
    while(boxes.some(b=>Math.abs(b.x-x)<half+b.half&&Math.abs(b.y-y)<32))y-=34;
    el.hidden=y<30;
-   if(!el.hidden){boxes.push({x,y,half});el.style.left=x+'px';el.style.top=y+'px'}
+   if(!el.hidden){boxes.push({x,y,half});el.style.left=x+'px';el.style.top=y+'px';el.style.setProperty('--stem',(base-y)+'px')}
   }
   dirty=false;}
  requestAnimationFrame(render);

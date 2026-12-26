@@ -1,6 +1,6 @@
 // Bounded mathematical programs. No evaluation of generated JavaScript.
 // Smooth spatial variation anchored to the specimen, stable between frames.
-function noise(x,y){
+export function noise(x,y){
  const i=Math.floor(x),j=Math.floor(y),a=x-i,b=y-j;
  const h=(u,v)=>{
   let k=Math.imul(u,374761393)+Math.imul(v,668265263);

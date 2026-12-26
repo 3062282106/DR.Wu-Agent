@@ -1,5 +1,11 @@
 // Seeds for the first collection. Teams can extend these via local/wiki/topics.json.
 const seeds=[
+ ['mechanics','皮肤力学与测量重复性','皮肤力学|生物力学|弹性测量|回弹性','skin mechanical properties|skin biomechanics|skin stiffness','collagen imaging aging'],
+ ['multiphoton','多光子成像与组织结构','多光子|双光子|二次谐波|SHG','multiphoton|second harmonic generation','imaging collagen mechanics'],
+ ['senescence','皮肤细胞衰老与组织变化','细胞衰老|衰老细胞|衰老成纤维细胞','skin senescence|cellular senescence|senescent fibroblasts','aging collagen'],
+ ['pollution','颗粒物暴露与皮肤屏障','颗粒物|空气污染|PM2.5','particulate matter|air pollution','barrier aging'],
+ ['skin-model','重建表皮与皮肤模型','皮肤模型|重建表皮|重建皮肤|离体模型','reconstructed human epidermis|skin model','barrier delivery imaging'],
+ ['panthenol','泛醇与皮肤状态','泛醇|维生素原B5|右泛醇','dexpanthenol|panthenol','hydration barrier dermatitis'],
  ['barrier','角质层屏障','皮肤屏障|屏障修复|皮肤屏障修复|角质层|屏障','skin barrier|epidermal barrier|stratum corneum','ceramide hydration tewl'],
  ['ceramide','神经酰胺与脂质排列','神经酰胺|细胞间脂质|皮肤脂质','ceramide|epidermal lipids|skin lipids','barrier filaggrin'],
  ['hydration','保湿与角质层含水量','保湿|补水|含水量|润肤','skin hydration|moisturizer|moisturiser|emollient','tewl barrier'],

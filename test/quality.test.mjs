@@ -42,6 +42,11 @@ test('topic seeding skips nonmatching, source-limited and editorial requests and
   refs:[1,2,3].map(n=>({id:'PMC'+n,doi:'d'+n,excerpt:'literal '+n,loc:'摘要'})),
   analysis:{comparison:{refs:[1,2]},findings:[{text:'conclusion',refs:[3]}]}};
  assert.deepEqual(openingEvidence('抗衰还有什么值得讲的？',[page]).map(r=>r.excerpt),['literal 1','literal 2']);
+ let idea;
+ page.analysis.gap='这个问题尚未确认？';
+ const excerpts=openingEvidence('抗衰选题',[page],v=>{idea=v});
+ assert.equal(idea,page.analysis.gap);
+ assert.equal(JSON.stringify(excerpts).includes(idea),false);
  for(const q of ['抗衰方向，先不查资料','只用这篇说抗衰方向','基于飞书的抗衰选题','保湿方向','抗衰方向改写成口播']){
   assert.deepEqual(openingEvidence(q,[page]),[]);
  }

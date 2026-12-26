@@ -187,7 +187,7 @@ export function createAnswerFeedback({
 
   function aggregate(){
     const rows=db.prepare('SELECT kind,vote,reason,count(*) AS n FROM answers WHERE expires_at>? AND created_at>=? GROUP BY kind,vote,reason').all(now(),now()-feedbackRetention.pending);
-    const out={total:0,rated:0,up:0,down:0,byKind:{},reasons:[]};
+    const out={total:0,rated:0,up:0,down:0,byKind:{},reasons:[],unclassified:0};
     for(const row of rows){
       const n=Number(row.n)||0;
       out.total+=n;
@@ -196,6 +196,7 @@ export function createAnswerFeedback({
       out[row.vote]+=n;
       out.byKind[row.kind]=out.byKind[row.kind]||{up:0,down:0};
       out.byKind[row.kind][row.vote]+=n;
+      if(row.vote==='down'&&!row.reason)out.unclassified+=n;
       if(row.vote==='down'&&row.reason){
         out.reasons.push({kind:row.kind,code:row.reason,label:feedbackReasonLabel(row.kind,row.reason),n});
       }

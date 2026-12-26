@@ -8,7 +8,7 @@ gl.setSize(1440,640,false);
 const scene=new T.Scene(),camera=new T.OrthographicCamera(-4.5,4.5,2,-2,.1,50);
 camera.position.z=10;
 function mesh(g,m,x,y,z){const o=new T.Mesh(g,m);o.position.set(x,y,z);scene.add(o);return o;}
-mesh(new T.PlaneGeometry(10,5),new T.MeshBasicMaterial({color:0x102e30}),0,0,-1);
+mesh(new T.PlaneGeometry(10,5),new T.MeshBasicMaterial({color:0x272830}),0,0,-1);
 const data=new Uint8Array(512*512);let seed=67;
 for(let i=0;i<data.length;i++){seed=seed*16807%2147483647;data[i]=seed%256;}
 const tex=new T.DataTexture(data,512,512,T.RedFormat);tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.repeat.set(2,1);tex.needsUpdate=true;
@@ -21,7 +21,7 @@ for(let i=0;i<v.count;i++){
 shape.computeVertexNormals();
 mesh(shape,new T.MeshStandardMaterial({color:0xe9ae8d,roughness:.24,bumpMap:tex,bumpScale:.005}),0,-.08,0);
 mesh(new RoundedBoxGeometry(.48,.48,.03,4,.02),new T.MeshStandardMaterial({color:0x929292,roughness:1}),-3.77,-1.35,0);
-scene.add(new T.HemisphereLight(0xfff8ee,0xc7dddd,1.33));
+scene.add(new T.HemisphereLight(0xfff8ee,0xd5d4e0,1.33));
 const lamp=new T.RectAreaLight(0xfffaf2,32,.82,6);scene.add(lamp);
 let live=true,phase=-60,last=0;
 function render(deg){

@@ -63,7 +63,7 @@ export function wikiBrief(p,cite){
 
 // A small optional head start only for initial, open-ended topic exploration.
 // Never prefill a restricted question or turn a Wiki interpretation into a source.
-export function openingEvidence(question,pages){
+export function openingEvidence(question,pages,onQuestion){
  if(!question||question.length>90||!/(方向|选题|立意|角度|怎么讲|值得讲|值得研究|能讲什么|有什么.*讲)/.test(question)||
   /[\/％%]|只|别|不查|不用|不要|无需|先不|限定|根据|基于|资料|文献|原文|联网|飞书|教材|品牌|产品|配方|画面|生图|动画|图表|视频|口播|文案|提示词|改写|上次|刚才|上面|这篇|这个|第二个/.test(question))return [];
  const [page]=wikiSearch(question,pages);
@@ -74,9 +74,17 @@ export function openingEvidence(question,pages){
  for(const n of [...new Set([...page.analysis.comparison.refs,...page.analysis.findings.flatMap(f=>f.refs)])]){
   const r=page.refs[n-1];
   if(!r||r.notice||!r.excerpt||/OCR|撤稿|勘误/.test(r.loc))continue;
-  const excerpt=r.excerpt.slice(0,540);
+  const limit=500;
+  const start=r.excerpt.slice(0,limit);
+  const boundary=Math.max(start.lastIndexOf('. '),start.lastIndexOf('。'));
+  const excerpt=r.excerpt.length>limit&&boundary>270?start.slice(0,boundary+1):start;
   selected.push({...r,excerpt:excerpt+(r.excerpt.length>excerpt.length?'…':'')});
   if(selected.length===2)break;
+ }
+ // A discussion prompt has no citation of its own. Only include it when both
+ // primary excerpts are available and the underlying page has no notices.
+ if(selected.length===2&&page.analysis.gap&&!page.refs.some(r=>r.notice)){
+  onQuestion?.(page.analysis.gap.slice(0,95));
  }
  return selected;
 }

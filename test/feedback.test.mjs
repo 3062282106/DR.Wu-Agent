@@ -28,6 +28,7 @@ test('answer feedback is scoped, idempotent and keeps reasons after a retry',asy
   assert.equal((await ratings.rate({id,operator:'ou_a',chatId:'chat-a',messageId:'other',vote:'down'})).status,'forbidden');
   const down=await ratings.rate({id,operator:'ou_a',chatId:'chat-a',messageId:'msg-a',vote:'down'});
   assert.equal(down.status,'ok');
+  assert.equal((await ratings.summary()).unclassified,1);
   assert.match(JSON.stringify(down.card),/已记录：需改进/);
   assert.match(JSON.stringify(down.card),/不选也可以/);
   assert.doesNotMatch(JSON.stringify(down.card),/跳过原因/);
@@ -42,6 +43,7 @@ test('answer feedback is scoped, idempotent and keeps reasons after a retry',asy
   assert.equal(summary.rated,1);
   assert.equal(summary.down,1);
   assert.equal(summary.reasons[0].code,'too_basic');
+  assert.equal(summary.unclassified,0);
   const up=await ratings.rate({id,operator:'ou_a',chatId:'chat-a',messageId:'msg-a',vote:'up'});
   assert.equal(up.status,'ok');
   assert.match(JSON.stringify(up.card),/已记录：.*有帮助/);

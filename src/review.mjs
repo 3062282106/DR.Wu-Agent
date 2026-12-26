@@ -14,8 +14,9 @@ export async function frames(html,progress,light=false,onCover){
   guard.unref();
   await page.setContent(html.toString());
   const images=[];
-  for(const value of (light?[0,800]:[0,500,1000])){
-   if(light)progress?.detail?.('试播第 '+(images.length+1)+'/2 帧');
+  const samples=light?[0,1000]:[0,500,1000];
+  for(const value of samples){
+   if(light)progress?.detail?.(images.length<2?'试播第 '+(images.length+1)+'/2 帧':'正在核对中段变化');
    else progress?.stage('正在试渲染 · '+['起始','中间','结束'][images.length]+'画面（'+(images.length+1)+'/3）');
    const src=await page.evaluate(async value=>{
     const input=document.querySelector('input');input.value=value;input.dispatchEvent(new Event('input'));
@@ -25,10 +26,13 @@ export async function frames(html,progress,light=false,onCover){
     return c.toDataURL('image/jpeg',.85).split(',')[1];
    },value);
    images.push(Buffer.from(src,'base64'));
+   // A transient effect can return to its starting state. Sample the middle
+   // only when both endpoints match, within the same watchdog budget.
+   if(light&&images.length===2&&images[0].equals(images[1]))samples.push(500);
   }
   clearTimeout(guard);
   if(errors.length)throw Error("render_error");
-  onCover?.(images[1]);
+  onCover?.(light?images.at(-1):images[1]);
   if(images.slice(1).every(x=>images[0].equals(x)))throw Error('still');
   return images;
  }catch(e){

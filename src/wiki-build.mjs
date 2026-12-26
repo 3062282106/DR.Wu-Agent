@@ -43,6 +43,7 @@ export function definitions(dir=wikiDir){
 // Select only public CC BY study passages. No chat history, personal data, uploads or brand files.
 import {publicationNotice} from './notices.mjs';
 import {annotateWiki} from './wiki.mjs';
+import {visualMatcher} from './visual-assets.mjs';
 export function evidenceSets(defs){
  const base=new DatabaseSync(foundationFile,{readOnly:true});
  const pmc=new DatabaseSync(pmcFile,{readOnly:true}),index=openIndex(pmcFile);
@@ -96,9 +97,9 @@ export function evidenceSets(defs){
     id:a.id,title:clean(a.title,350),doi:a.doi,year:a.year,license:a.license,authors:clean(a.authors,180),
     url:'https://pmc.ncbi.nlm.nih.gov/articles/'+a.id+'/',loc:a.extract.loc,excerpt:a.extract.excerpt
    }));
-   const scored=[];
+   const scored=[],matches=visualMatcher(topic.title);
    for(const f of gallery){
-    if(publicationNotice(f))continue;
+    if(publicationNotice(f)||!matches(f))continue;
     if(excluded.test(f.title)||/intracranial|brain|retina\b|optical nerve|ocular|glaucoma|neurodegenerat|clinical photograph|portrait|facial photograph|patient|clinical picture|year.old|copyright|reprinted|adapted from/i.test(f.title+' '+f.caption))continue;
     const caption=normalized(f.caption),title=normalized(f.title);
     const terms=topic.keywords.map(normalized);

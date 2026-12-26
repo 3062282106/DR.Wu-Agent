@@ -67,9 +67,10 @@ async function feedbackCommand(question,ratings,{openId,who,member}){
     const rate=summary.rated?(100*summary.up/summary.rated).toFixed(1)+'%':'暂无';
     return [
       '近 14 天送达回答的评价 · 最近需改进另含历史记录',
-      `已送达并保留 ${summary.total} 条 · 已评价 ${summary.rated} 条 · 有帮助 ${summary.up} · 需改进 ${summary.down} · 有帮助率 ${rate}`,
+      `已送达并保留 ${summary.total} 条 · 已评价 ${summary.rated} 条 · 有帮助 ${summary.up} · 需改进 ${summary.down} · 已评价中有帮助占 ${rate}`,
+      ...(summary.total?[`评价覆盖率 ${(100*summary.rated/summary.total).toFixed(1)}% · 需改进中未选原因 ${summary.unclassified||0} 条`]:[]),
       ...(kinds.length?['按类型：'+kinds.map(([kind,n])=>`${feedbackKindNames[kind]||kind} ${n.up}👍/${n.down}👎`).join(' · ')]:[]),
-      ...(summary.reasons.length?['主要原因：'+summary.reasons.slice(0,6).map(r=>`${feedbackReasonLabel(r.kind,r.code)}(${r.n})`).join('、')]:[]),
+      ...(summary.reasons.length?['主要原因　'+summary.reasons.slice(0,6).map(r=>`${feedbackKindNames[r.kind]||r.kind} · ${feedbackReasonLabel(r.kind,r.code)}(${r.n})`).join('、')]:[]),
       ...(summary.recent.length?['最近需改进：'+summary.recent.map(r=>`${r.id} · ${feedbackKindNames[r.kind]||r.kind}${r.reason?' · '+feedbackReasonLabel(r.kind,r.reason):''}`).join('\n')]:[]),
       '需要查看某条上下文可私聊发送「/反馈 反馈编号」。'
     ].join('\n');
