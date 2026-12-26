@@ -103,7 +103,7 @@ export function createTeam({appId,account=teamAccount,check=owner,report=()=>{},
     const isOwner=!group && id===service.openId;
     const actor=id===service.openId?id:['team',appId,tenant,id].join(':');
     const key=meta.topic || actor;
-    const who={actor,admin:id===service.openId,prefsDir:options.prefsDir,
+    const who={actor,operator:id,admin:id===service.openId,prefsDir:options.prefsDir,
       room:group?groupKey(appId,tenant,meta.topic.split(':')[3]):undefined};
     if(!sessions.has(key)){
       sessions.set(key,createScience({...options,appId,report,

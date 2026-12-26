@@ -1,6 +1,17 @@
 import {readFileSync,statSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
+import {publicationNotice} from './notices.mjs';
+export function annotateWiki(pages,lookup=publicationNotice){
+ return pages.flatMap(page=>{
+  const refs=page.refs.map(r=>{
+   const notice=lookup(r);
+   return notice?{...r,notice,loc:r.loc+' · '+notice.status+'，'+notice.warning}:r;
+  });
+  if(refs.some(r=>/撤稿|关注声明/.test(r.notice?.status)))return [];
+  return [{...page,refs,figures:page.figures.filter(f=>!lookup(f))}];
+ });
+}
 export const wikiDir=fileURLToPath(new URL('../local/wiki/',import.meta.url));
 export const validSlug=id=>typeof id==='string'&&/^[a-z][a-z0-9-]{0,59}$/.test(id);
 export function wikiLink(dir=wikiDir){
@@ -26,7 +37,7 @@ export function readWiki(dir=wikiDir){
 export function wikiSearch(query,pages=readWiki()){
  const q=query.trim().toLowerCase();
  if(!q)return [];
- const ranked=pages.map(p=>{
+ const ranked=annotateWiki(pages).map(p=>{
   const names=[p.topic.id,p.topic.title,...p.topic.keywords,...p.topic.aliases];
   const score=Math.max(0,...names.map(v=>{
    const s=v.toLowerCase();

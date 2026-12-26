@@ -41,12 +41,15 @@ export function definitions(dir=wikiDir){
 }
 
 // Select only public CC BY study passages. No chat history, personal data, uploads or brand files.
+import {publicationNotice} from './notices.mjs';
+import {annotateWiki} from './wiki.mjs';
 export function evidenceSets(defs){
  const base=new DatabaseSync(foundationFile,{readOnly:true});
  const pmc=new DatabaseSync(pmcFile,{readOnly:true}),index=openIndex(pmcFile);
  try{
   const all=new Map(),dois=new Set();
   function add(a){
+   if(/撤稿|关注声明/.test(publicationNotice(a)?.status))return;
    const doi=a.doi?.toLowerCase();
    if(!a.title||!doi||dois.has(doi)||all.has(a.id)||excluded.test(a.title)||!/^PMC\d+$/.test(a.id))return;
    if(!/^https?:\/\/creativecommons\.org\/licenses\/by\/[234]\.0\/?$/.test(a.license||''))return;
@@ -95,6 +98,7 @@ export function evidenceSets(defs){
    }));
    const scored=[];
    for(const f of gallery){
+    if(publicationNotice(f))continue;
     if(excluded.test(f.title)||/intracranial|brain|retina\b|optical nerve|ocular|glaucoma|neurodegenerat|clinical photograph|portrait|facial photograph|patient|clinical picture|year.old|copyright|reprinted|adapted from/i.test(f.title+' '+f.caption))continue;
     const caption=normalized(f.caption),title=normalized(f.title);
     const terms=topic.keywords.map(normalized);
@@ -108,7 +112,7 @@ export function evidenceSets(defs){
    const figures=scored.sort((a,b)=>b.score-a.score||a.f.name.localeCompare(b.f.name))
     .filter(({f})=>!distinct.has(f.id)&&distinct.add(f.id)).slice(0,4)
     .map(({f:{name,id,label,caption,type,figure,license,title,authors}})=>({name,id,label,caption:clean(caption,210),type,figure,license,title,authors}));
-   return {topic,refs,figures,matched:ranked.length,revision:digest([2,topic.title,refs])};
+   return {topic,refs,figures,matched:ranked.length,candidates:ranked.map(a=>a.id),revision:digest([2,topic.title,refs])};
   });
  }finally{base.close();pmc.close();index?.close()}
 }
@@ -166,7 +170,7 @@ export async function compile(sets,{dir=wikiDir,generate,limit=24,force=false}={
  const existing=new Map(old.map(p=>[p.topic.id,p]));
  const valid=sets.filter(s=>s.refs.length>=2);
  const todo=[],output=[],errors=[];
- const keep=(s,record)=>output.push({...s,...record});
+ const keep=({candidates,...s},record)=>output.push({...s,...record});
  const version=s=>join(folder,s.topic.id+'-'+s.revision+'.json');
  for(const s of valid){
   const cached=read(version(s),null);
@@ -201,7 +205,7 @@ export async function compile(sets,{dir=wikiDir,generate,limit=24,force=false}={
  if(missing.some(id=>existing.has(id))||old.some(p=>!sets.some(s=>p.topic.id===s.topic.id)))throw Error('wiki_incomplete_refresh');
  const pages=connect(sets.map(s=>output.find(p=>p.topic.id===s.topic.id)).filter(Boolean));
  if(!pages.length)throw Error('wiki_no_valid_pages');
- for(const p of pages){
+ for(const p of annotateWiki(pages)){
   const file=join(dir,p.topic.id+'.md'),body=markdown(p);
   if(!fs.existsSync(file)||fs.readFileSync(file,'utf8')!==body)save(file,body);
  }

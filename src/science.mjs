@@ -14,7 +14,7 @@ import {renderSet} from './production.mjs';
 import {rankIdeas,references} from './visuals.mjs';
 import { library,ideaNumber,renderIdeas } from './library.mjs';
 import {fragmentCache} from './doc-cache.mjs';
-import {timed} from './performance.mjs';
+import {timed,markConversationTurn,endAnswerSteps} from './performance.mjs';
 import {feedbackReasonLabel} from './feedback-card.mjs';
 const projectRead=fragmentCache(fetchDoc);
 import {handoff,planIntent,saveIntent} from './workflow.mjs';
@@ -55,6 +55,7 @@ function feedbackResultText(result){
   return '';
 }
 async function feedbackCommand(question,ratings,{openId,who,member}){
+  const operator=who.operator||openId;
   const command=question.match(/^\/反馈(统计)?(?:\s+([\s\S]*))?$/u);
   const arg=(command?.[1]?'统计':command?.[2]||'').trim();
   if(!arg)return '结果送达后可点卡片末尾的「👍 有帮助 / 👎 需改进」。点需改进后原因不是必填，可以直接用自然语言继续说明；负责人可私聊发送「/反馈 统计」查看汇总。';
@@ -63,7 +64,7 @@ async function feedbackCommand(question,ratings,{openId,who,member}){
     const summary=await ratings.summary(),kinds=Object.entries(summary.byKind);
     const rate=summary.rated?(100*summary.up/summary.rated).toFixed(1)+'%':'暂无';
     return [
-      '回答反馈汇总（当前保留期）',
+      '近 14 天送达回答的评价 · 最近需改进另含历史记录',
       `已送达并保留 ${summary.total} 条 · 已评价 ${summary.rated} 条 · 有帮助 ${summary.up} · 需改进 ${summary.down} · 有帮助率 ${rate}`,
       ...(kinds.length?['按类型：'+kinds.map(([kind,n])=>`${feedbackKindNames[kind]||kind} ${n.up}👍/${n.down}👎`).join(' · ')]:[]),
       ...(summary.reasons.length?['主要原因：'+summary.reasons.slice(0,6).map(r=>`${feedbackReasonLabel(r.kind,r.code)}(${r.n})`).join('、')]:[]),
@@ -75,12 +76,12 @@ async function feedbackCommand(question,ratings,{openId,who,member}){
   if(!parts)return '格式：/反馈 反馈编号 具体说明。每条最多 800 字，最多补充 5 次。';
   const [,id,note]=parts;
   if(note){
-    const result=await ratings.note({id,operator:openId,text:note});
+    const result=await ratings.note({id,operator,text:note});
     if(result.status!=='ok')return feedbackResultText(result);
     return `已补充到反馈 ${id}，感谢帮助定位问题。`;
   }
   if(member?.group)return '为避免在群内展开原始问答，请在私聊发送反馈编号查看详情。';
-  const result=await ratings.detail({id,operator:openId,admin:Boolean(who.admin)});
+  const result=await ratings.detail({id,operator,admin:Boolean(who.admin)});
   if(result.status!=='ok')return feedbackResultText(result);
   const {record,snapshot}=result;
   const answer=String(snapshot.answer||'').slice(0,1800);
@@ -474,6 +475,7 @@ export function createScience({planCommands=false,books,appId,check=owner,read:f
       const research=createResearch({visual,books:specified.length||/^\/(?:文献|搜索)/.test(question)?undefined:books,question:specified.length?"":question,sources,read,progress,verify,report,search,lookup,suggest,recall});
       research.register=who.register;
       research.cacheId=cacheId;
+      markConversationTurn((memory.history.at(-1)?.turn??memory.history.length)+1);
       const payload={...(planCommand?{requestedFormat:dynamic?'three':'image'}:waiting&&pending.format?{requestedFormat:pending.format}:{}),...(waiting?{pendingVisual:true}:{}),specified:Boolean(specified.length),sources:sources.map(({id,title,url})=>({id,title,origin:permitted({id,url})?'品牌内部':'用户指定'})),...bounded,methodReferences:specified.length?[]:methodHints(basis),libraryList:Boolean(lastList),question:question.replace(/^\/搜索\s*/u,'仅用 web_search 查公开网页并标注来源，关键词 ').replace(/^\/文献\s*/u,'只查外部文献，请给出研究类型、主要结论与限制。检索主题为 ').replace(/https?:\/\/[^\s，。；！？、）】]+/gi,'[指定资料]'),
         previousSources:memory.sources.map(d=>d.source.id)};
       if(ideas){
@@ -493,7 +495,7 @@ export function createScience({planCommands=false,books,appId,check=owner,read:f
         await new Promise(r=>setTimeout(r,600));
         if(!await verify())throw Error('feishu_auth');
         return request();
-      });
+      }).finally(endAnswerSteps);
       if(research.blocked) throw new Error('retrieval_stopped');
       if(!await verify()){clear();return;}
       const docs=[...research.refs.values()],failures=[...research.failures];
@@ -537,6 +539,7 @@ export function createScience({planCommands=false,books,appId,check=owner,read:f
       const cited=papers.filter(p=>answer.includes(p.cite));
       const paperRefs=(cited.length?cited:papers).map(d=>{
         const meta=[d.source,d.locator,d.journal,d.date,d.doi&&'DOI '+d.doi,d.preprint?'预印本·未经同行评议':null,d.readScope||(d.fullSource?'核对过正文摘录':d.source==='Wiki 关联论文'?'专题线索，待核原文':d.truncated?'摘要节选':'摘要')].filter(Boolean);
+        if(d.notice)meta.unshift(d.notice.status+' · '+d.notice.warning);
         return d.cite+' '+d.title.slice(0,145)+'\n'+meta.join(' · ')+'\n'+d.url+(d.fullSource&&d.fullSource!==d.url?'\n'+d.fullSource:'');
       }).join('\n');
       memory=remember(memory,{question:[payload.question,...(who.extras||[])].join('\n补充：'),answer,sources:docs,specified,

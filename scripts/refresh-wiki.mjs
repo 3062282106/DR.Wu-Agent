@@ -12,6 +12,8 @@ if(imports.length)run('import-pmc',...imports);
 run('index-pmc');
 run('science-gallery','--pmc');
 run('science-thumbs','--pmc');
+if(flags.includes('--check-notices'))run('check-notices');
+run('visual-assets');
 run('wiki','--limit='+(get('limit')||24));
 run('publish-wiki');
 if(flags.includes('--publish')){

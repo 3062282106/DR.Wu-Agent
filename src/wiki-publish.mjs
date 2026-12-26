@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {readWiki,wikiDir,validSlug} from './wiki.mjs';
+import {readWiki,wikiDir,validSlug,annotateWiki} from './wiki.mjs';
 import {save,digest,validate} from './wiki-build.mjs';
 import {wikiHtml} from './wiki-view.mjs';
 import {miaodaConfig,uploadFile,createWork} from './miaoda.mjs';
@@ -30,6 +30,7 @@ export function lint(pages){
 }
 
 export function exportWiki(pages=readWiki()){
+ pages=annotateWiki(pages);
  const issues=lint(pages);
  if(issues.length)throw Error(issues.join(', '));
  const target=join(root,'output','科学专题Wiki.html');

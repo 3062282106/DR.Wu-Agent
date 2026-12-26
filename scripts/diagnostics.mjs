@@ -15,6 +15,10 @@ function summary(key){
  if(a.length)console.log(key,'ms',a.length,'samples, p50',a[Math.ceil(a.length*.5)-1],'p95',a[Math.ceil(a.length*.95)-1]);
 }
 summary('first');summary('total');
+import {followupCache} from '../src/performance.mjs';
+const f=followupCache(list);
+console.log('仅同话题第 2 轮起，排除旧版无轮次记录，共',f.turns,'轮');
+console.table({'每轮首调':f.initial,'轮内续调':f.continuation,'续聊合计':f.all});
 const recent=rows.slice(-5).filter(x=>x.status.includes('pi_network'));
 if(recent.length>=2)console.warn('最近五次中出现多次模型网络故障，建议检查网络。');
 

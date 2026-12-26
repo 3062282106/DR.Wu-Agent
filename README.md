@@ -96,7 +96,7 @@ pi auth login openai-codex
 
 - 最终回答或生成结果送达后，卡片末尾出现「👍 有帮助 / 👎 需改进」。评价只允许原提问人在原会话点击；点击“需改进”后会立即记录，并可选择偏题、太基础、依据可疑、需求未对齐等快捷标签，图像、Three.js、选题和试拍方案使用各自的视觉或专业原因标签。原因不是必填，用户不点原因也可以继续用自然语言说明问题。回调不调用模型，也不进入 Pi 的对话上下文。
 - 点击即把评价写入 `%LOCALAPPDATA%\DWScienceBot\feedback.sqlite`。提问、回答、卡片快照和补充说明均以当前 Windows 账号 DPAPI 加密；数据库只额外保存单向哈希、回答类型、评价和原因。未评价记录保存 14 天，“有帮助”保存 30 天，“需改进”保存 180 天；一次差评不会自动改写用户或团队记忆。
-- 原提问人可发送「/反馈 反馈编号 具体说明」追加最多 5 条、每条 800 字以内的上下文，以便区分事实、检索、需求对齐、可视化和性能问题。负责人私聊发送「/反馈 统计」查看当前保留期的有帮助率、类型分布和最近需改进；发送「/反馈 反馈编号」查看对应快照。群聊只处理按钮和补充说明，不展开原始问答详情。
+- 原提问人可发送「/反馈 反馈编号 具体说明」补充意见，最多 5 条，每条 800 字。负责人私聊发送「/反馈 统计」查看近 14 天送达回答的评价，分母仅含已评价记录。历史需改进记录另列。发送「/反馈 反馈编号」查看对应快照。群聊只处理按钮和补充说明。
 - 持续优化时应按原因归类后人工核对：事实或证据类先对照原文，再补知识库或纠正回答约束；需求对齐类修改规划流程；视觉类检查参考图、几何和材质；稳定缺陷补为回归测试。正向点击只说明业务满意，不自动代表科学结论已被验证。
 
 ## 可选运行设置
@@ -150,6 +150,21 @@ node scripts/science-thumbs.mjs --pmc
 Pi 按需使用 `foundation_search` 联查两个本机库，按 PMCID 或 DOI 去重，每次最多返回三条。支持中英文关键词、PMCID 和 DOI。历史 OCR、仅摘要和候选正文采用不同标记，引用时需核对原文。图片依据论文 CC BY 链接和图注自动初筛，单图权属与科研适用性仍需人工复核。
 
 确认资料可供团队查阅后，先运行 `npm run science-images` 上传缺少的缩略图，再运行 `npm run sync-cloud-library` 更新既有多维表格、飞书总览和妙搭目录。遇到限流会退避，重新运行时复用已有缩略图映射。云端只接收论文目录、出处、图注和缩略图，PMC 正文、原始 XML 和本机路径留在本机。
+
+## 科传质量与本机维护
+
+| 命令 | 用途 |
+| --- | --- |
+| `node scripts/local-backup.mjs` | 在 output/knowledge-backups 下单独保存教材、开放库、PMC 正文及索引的 SQLite 快照、原始 XML、专题和配图。不含凭证、会话、评价和云端业务库。资料留在本机。 |
+| `node scripts/local-backup.mjs --verify 备份目录` | 核对清单内的 SHA-256 和 SQLite 完整性。恢复时先停写，另存当前版本。books、foundation 对应本机 DWScienceBot 目录，两个 PMC 库对应 local，wiki 对应 local/wiki，science-images 对应 output/science-images。跨机使用原始 XML 时依照 manifest.json 的 xml 映射重新定位源文件。 |
+| `node scripts/check-notices.mjs` | 向 Europe PMC 核查公开论文的撤稿、关注声明、勘误及更新记录，七天内已核查的跳过。可用 --force 重查或 --wiki-only 限定 Wiki 引用。未匹配或未标注的记录仍需核对。 |
+| `node scripts/wiki.mjs --audit` | 离线比对候选增减、选读版本和跨研究分歧。查看 local/wiki/review.md 和 audit-history.jsonl。完整刷新时可给 refresh-wiki.mjs 加 --check-notices，发布仍须显式 --publish。 |
+| `node scripts/visual-assets.mjs` | 从缓存配图及原图注生成 output/science-images/科学视觉索引.csv 与 assets.json。标尺、成像方式、样本和结构仅作为识别线索。 |
+| `node scripts/evaluate.mjs` | 按匿名差评类别匹配 eval/communication.mjs 的业务回归题。--badcases 只列相关题，--answers=文件 接受题号到答复文本的 JSON 对象。结果写入 output/science-review.json，程序仅筛查表达问题，科学性及视觉质量需人工复核。 |
+| `node scripts/diagnostics.mjs` | 最近 100 条请求中，仅对已标记的同话题第二轮及以后计算缓存读取量占输入、读取、写入总量的比例，分开显示回答首调和轮内续调。 |
+| `node scripts/benchmark-chat.mjs` | 合成话题真实调用 Pi，消耗模型额度。默认六轮，--style 使用四轮风格题，加 --one 只试首题。不向飞书发送消息。 |
+
+以上均按需手动运行。聊天中本地原文检索在工作线程执行，公开论文检索成功结果短暂复用，引用编号按请求分配。study_evidence 仅按本轮论文编号提取候选原句，需核对人群、组别及统计口径。撤稿或关注声明涉及的论文退出自动选读及配图候选，勘误需按通知复核。已发布的云端静态页面不会随本地更新自动改动。
 
 ## LLM Wiki 科学专题
 

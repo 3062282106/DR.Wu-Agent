@@ -3,6 +3,28 @@ import {randomUUID} from 'node:crypto';
 import {appendFileSync,statSync,renameSync} from 'node:fs';
 import {join} from 'node:path';
 const traces=new AsyncLocalStorage();
+export function markConversationTurn(turn){
+ const t=traces.getStore();
+ if(t&&Number.isSafeInteger(turn)&&turn>0){
+  t.conversationTurn=turn;
+  t.answerStart=t.steps?.length||0;
+ }
+}
+export function endAnswerSteps(){
+ const t=traces.getStore();
+ if(t?.conversationTurn)t.answerEnd=t.steps?.length||0;
+}
+export function followupCache(rows){
+ const valid=rows.filter(r=>r.conversationTurn>=2&&r.steps?.length)
+  .map(r=>r.steps.slice(r.answerStart??0,r.answerEnd)).filter(s=>s.length);
+ const steps=valid.flat();
+ function stats(list){
+  const sum=k=>list.reduce((n,s)=>n+(s[k]||0),0);
+  const read=sum('read'),total=read+sum('input')+sum('write');
+  return {calls:list.length,read,total,percent:total?Number((read*100/total).toFixed(2)):null};
+ }
+ return {turns:valid.length,initial:stats(steps.filter(s=>s.first)),continuation:stats(steps.filter(s=>!s.first)),all:stats(steps)};
+}
 export function tick(key,n=1){
  const trace=traces.getStore();
  if(trace && /^[a-z_]{2,40}$/.test(key))trace.counts[key]=(trace.counts[key]||0)+n;

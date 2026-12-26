@@ -186,7 +186,7 @@ export function createAnswerFeedback({
   }
 
   function aggregate(){
-    const rows=db.prepare('SELECT kind,vote,reason,count(*) AS n FROM answers WHERE expires_at>? GROUP BY kind,vote,reason').all(now());
+    const rows=db.prepare('SELECT kind,vote,reason,count(*) AS n FROM answers WHERE expires_at>? AND created_at>=? GROUP BY kind,vote,reason').all(now(),now()-feedbackRetention.pending);
     const out={total:0,rated:0,up:0,down:0,byKind:{},reasons:[]};
     for(const row of rows){
       const n=Number(row.n)||0;

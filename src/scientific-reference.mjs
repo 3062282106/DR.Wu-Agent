@@ -1,5 +1,7 @@
 import {readFile} from 'node:fs/promises';
 import {foundation} from './foundation.mjs';
+import {selectAssets} from './visual-assets.mjs';
+import {publicationNotice} from './notices.mjs';
 
 // Only indexed PMC figures have a local path. Never fetch a model-provided URL.
 export async function scientificReference(query,observations=[],open=foundation){
@@ -12,12 +14,22 @@ export async function scientificReference(query,observations=[],open=foundation)
   if(cite){
    hits=observations.filter(x=>x.cite==='['+cite[1].toUpperCase()+']'&&x.figure);
   }else{
-   db=open();
-   hits=db.search(q,false,'image');
+   if(open===foundation){
+    const {localSearch}=await import('./local-search.mjs');
+    hits=await localSearch(q,false,'image');
+    if(!/^(?:PMC\d+|10\.)/i.test(q)){
+     const extra=selectAssets(q);
+     const seen=new Set();
+     hits=[...extra,...hits].filter(h=>!seen.has(h.figure)&&seen.add(h.figure));
+    }
+   }else{
+    db=open();
+    hits=db.search(q,false,'image');
+   }
   }
   for(const hit of hits){
    const match=/^https:\/\/pmc\.ncbi\.nlm\.nih\.gov\/articles\/(PMC\d+)\/figure\/([\w.-]+)\/$/.exec(hit.figure);
-   if(!match)continue;
+   if(!match||publicationNotice({id:match[1]}))continue;
    const file=new URL('../output/science-images/thumbs/'+match[1]+'-'+match[2]+'.jpg',import.meta.url);
    const jpeg=hit.file?await fetchThumb(match[1],hit.file):await readFile(file).catch(()=>null);
    if(!jpeg||jpeg.length<4||jpeg.length>192*1024||jpeg.readUInt16BE(0)!==65496||jpeg.readUInt16BE(jpeg.length-2)!==65497)continue;

@@ -13,6 +13,7 @@ function article(p,thumb){
  return `<article id="${esc(t.id)}" data-kind="${esc(a.comparison.kind)}" data-keys="${esc([...t.aliases,...t.keywords].join(' '))}">
  <small>${esc(t.keywords[0].toUpperCase())}　/　${esc(p.updated)}</small>
  <h1>${esc(t.title)}</h1>
+ ${p.refs.map((r,i)=>r.notice?'<p><strong>文献 '+(i+1)+' 有'+esc(r.notice.status)+'，引用前请复核。</strong></p>':'').join('')}
  <p class="byline">本页选读 ${p.refs.length} 篇 · 机器整理，待专业复核</p>
  <section><h2>研究发现</h2>${a.findings.map(c=>'<p>'+claim(c)+'</p>').join('')}</section>
  <aside><h2>跨研究比较 <span>${esc(a.comparison.kind)}</span></h2><p>${claim(a.comparison)}</p>
