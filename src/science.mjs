@@ -165,6 +165,11 @@ export function createScience({planCommands=false,books,appId,check=owner,read:f
       if(identity!==openId) reset();
       if(last && Date.now()-last>=ttl) clear();
       identity=openId;
+      if(/^(?:(?:帮我|请)?(?:打开|查看|看看|发我|给我)?(?:一下)?(?:科学专题(?:库|wiki)?|(?:llm)?wiki)(?:入口|目录|链接)?|\/wiki)[？?。！!]?$/i.test(question.replace(/\s/g,''))){
+        const {wikiLink,readWiki}=await import('./wiki.mjs');
+        const url=wikiLink();
+        return url?'科学专题 Wiki · '+readWiki().length+' 个专题\n'+url+'\n也可以直接告诉我想查的主题。':'暂无可用的妙搭专题入口，可以直接告诉我想查的主题。';
+      }
       if(ratings && /^\/反馈(?:统计)?(?:\s|$)/.test(question))return await feedbackCommand(question,ratings,{openId,who,member});
       if(flow){
         const result=await flow.command(question,openId,who.admin&&!member?.group,who.actor);
@@ -531,7 +536,7 @@ export function createScience({planCommands=false,books,appId,check=owner,read:f
       const papers=[...research.papers.values()];
       const cited=papers.filter(p=>answer.includes(p.cite));
       const paperRefs=(cited.length?cited:papers).map(d=>{
-        const meta=[d.source,d.locator,d.journal,d.date,d.doi&&'DOI '+d.doi,d.preprint?'预印本·未经同行评议':null,d.fullSource?'核对过正文摘录':d.truncated?'摘要节选':'摘要'].filter(Boolean);
+        const meta=[d.source,d.locator,d.journal,d.date,d.doi&&'DOI '+d.doi,d.preprint?'预印本·未经同行评议':null,d.readScope||(d.fullSource?'核对过正文摘录':d.source==='Wiki 关联论文'?'专题线索，待核原文':d.truncated?'摘要节选':'摘要')].filter(Boolean);
         return d.cite+' '+d.title.slice(0,145)+'\n'+meta.join(' · ')+'\n'+d.url+(d.fullSource&&d.fullSource!==d.url?'\n'+d.fullSource:'');
       }).join('\n');
       memory=remember(memory,{question:[payload.question,...(who.extras||[])].join('\n补充：'),answer,sources:docs,specified,

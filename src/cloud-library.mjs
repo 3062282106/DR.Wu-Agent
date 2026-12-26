@@ -1,6 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
+import {openIndex,passageCounts} from './pmc-index.mjs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {home} from './bridge.mjs';
@@ -78,6 +79,34 @@ export function openRecords(db){
   return out.sort((a,b)=>(Number(b.年份)||0)-(Number(a.年份)||0)||a.标题.localeCompare(b.标题));
 }
 
+export function appendPmcRecords(papers,file){
+  if(!existsSync(file))return papers;
+  const ids=new Set(papers.map(p=>p.资料编号));
+  const dois=new Set(papers.map(p=>p.DOI?.trim().toLowerCase()).filter(Boolean));
+  const db=new DatabaseSync(file,{readOnly:true}),idx=openIndex(file);
+  try{
+    const meta=new Map((idx?.prepare('SELECT * FROM info').all()||[]).map(r=>[r.id,r]));
+    const counts=new Map(passageCounts(db).map(r=>[r.pmcid,r]));
+    for(const a of db.prepare('SELECT pmcid,title,doi,year,licenseUrl FROM articles ORDER BY pmcid').all()){
+      const id=a.pmcid,doi=a.doi?.trim().toLowerCase(),n=counts.get(id);
+      if(!/^PMC\d+$/.test(id)||ids.has(id)||(doi&&dois.has(doi))||!n)continue;
+      ids.add(id);if(doi)dois.add(doi);
+      const m=meta.get(id);
+      const url=m?.license||a.licenseUrl||'';
+      // Older imports retained structured abstract section names such as "Results".
+      const body=n.lastBody!=null&&n.lastBody>=(m?.abstractEnd||0);
+      papers.push({
+        资料编号:id,资料类型:body?'PMC 候选论文':n.ocr?'PMC 历史 OCR · 待核对':'PMC 仅摘要',
+        标题:text(a.title,600),作者:text(m?.authors,500),年份:text(a.year,24),DOI:text(a.doi,160),
+        原文链接:'https://pmc.ncbi.nlm.nih.gov/articles/'+id+'/',图注数:m?.figures||0,
+        索引分段数:n.segments,是否综述:m?.review?'是':'待核对',
+        许可:/^https?:\/\/creativecommons\.org\//i.test(url)?text(url,240):'待核对'
+      });
+    }
+    return papers.sort((a,b)=>(Number(b.年份)||0)-(Number(a.年份)||0)||a.标题.localeCompare(b.标题));
+  }finally{db.close();idx?.close()}
+}
+
 export function figureRecords(index,foundationDb,hosted={}){
   const years=new Map();
   try{for(const row of foundationDb.prepare('SELECT id,meta FROM docs').all()){const m=JSON.parse(row.meta);years.set(row.id,text(m.year,24));}}catch{}
@@ -93,7 +122,7 @@ export function figureRecords(index,foundationDb,hosted={}){
       论文编号:text(f.id,40),
       图号:figNo,
       论文标题:text(f.title,500),
-      年份:years.get(f.id)||'',
+      年份:years.get(f.id)||text(f.year,24),
       类型:text(f.type||'未分类',80),
       图注:text(f.caption,1000),
       原图页:text(f.figure,500),
@@ -123,13 +152,14 @@ export function loadLibraryData({homeDir=home,root=rootDir,sourceOrigin=projectO
     const books=bookRecords(booksDb,sources,{sheetBase});
     const open=openRecords(foundationDb);
     const figures=figureRecords(Array.isArray(figureIndex)?figureIndex:[],foundationDb,hostedImages);
-    const papers=open.filter(x=>x.资料类型==='开放论文');
+    const papers=appendPmcRecords(open.filter(x=>x.资料类型==='开放论文'),join(root,'local','pmc-library.sqlite'));
     const chapters=open.filter(x=>x.资料类型==='开放教材章节');
     const fullTextBooks=books.filter(x=>x.正文状态==='已有正文');
     const stats={
       books:books.length,booksWithText:fullTextBooks.length,booksMissingText:books.length-fullTextBooks.length,
       papers:papers.length,reviews:papers.filter(x=>x.是否综述==='是').length,chapters:chapters.length,
-      figures:figures.length,segments:open.reduce((n,x)=>n+x.索引分段数,0),
+      candidates:papers.filter(x=>x.资料类型!=='开放论文').length,
+      figures:figures.length,segments:[...papers,...chapters].reduce((n,x)=>n+x.索引分段数,0),
       bookCharacters:books.reduce((n,x)=>n+x.正文字数,0)
     };
     return {books,papers,chapters,figures,stats,generatedFor:'DR.WU 科传'};
@@ -232,7 +262,7 @@ export function buildOverviewMarkdown(data,{updatedAt='',tableLinks=[],miaodaUrl
     '## 当前收录',
     '',
     `- 教材与指南清单：${books} 项，其中 ${data.stats.booksWithText} 项已有正文，${data.stats.booksMissingText} 项仅有书目或待补正文。`,
-    `- 开放论文：${papers} 篇，其中综述 ${reviews} 篇。`,
+    `- 论文共 ${papers} 篇，含 ${data.stats.candidates||0} 篇 PMC 候选资料。已标记综述 ${reviews} 篇，引用前请核对原文。`,
     `- 开放教材章节：${chapters} 节。`,
     `- 科学图库：${figures} 张有缩略图与原文图页的开放论文配图；未计数为整篇论文的唯一结论。`,
     `- 本机索引分段：${data.stats.segments.toLocaleString()} 段；教材/指南正文：${data.stats.bookCharacters.toLocaleString()} 字。`,

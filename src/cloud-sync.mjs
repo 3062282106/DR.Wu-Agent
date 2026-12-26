@@ -1,4 +1,5 @@
 import {pushNative} from './workbench.mjs';
+import {wikiLink} from './wiki.mjs';
 import {createHash} from 'node:crypto';
 import {existsSync,mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
@@ -182,7 +183,7 @@ function digestLine(data,{updatedAt,links,miaodaUrl}){
   return [
     '科学资料库｜更新 '+updatedAt.replace('T',' ').slice(0,16)+' UTC',
     `教材与指南 ${stats.books} 项（已有正文 ${stats.booksWithText}，待补正文 ${stats.booksMissingText}）`,
-    `开放论文 ${stats.papers} 篇（综述 ${stats.reviews}）`,
+    `论文 ${stats.papers} 篇（含 PMC 候选 ${stats.candidates||0} 篇，引用前请核对原文）`,
     `开放教材章节 ${stats.chapters} 节`,
     `科学图库 ${stats.figures} 条`,
     ...links.map(x=>x.name+' '+x.url),
@@ -220,18 +221,28 @@ export async function syncCloudLibrary(options={}){
   const cfg=options.libraryConfig||libraryConfig();
   if(!cfg?.base)throw Error('library_config');
   const data=options.data||loadLibraryData();
+  // Miaoda publishes a complete revision. A missing local database or image
+  // directory must not silently publish a smaller replacement catalog.
+  for(const spec of specs){
+    const prior=state.tables[spec.name]?.count;
+    if(prior>spec.pick(data).length&&!options.allowShrink)throw Error('cloud_library_incomplete:'+spec.name);
+  }
   const dataHash=options.dataHash||hashLibraryData(data);
   const now=options.now||new Date().toISOString();
-  const tables=await api.listTables(cfg.base);
+  const tables=options.overviewOnly?[]:await api.listTables(cfg.base);
   const report={base:cfg.base,tables:{},doc:null,miaoda:null};
   if(state.miaoda?.htmlUrl&&state.miaoda?.appUrl){
     try{state.miaoda.htmlUrl=new URL(state.miaoda.htmlUrl,state.miaoda.appUrl).href}catch{}
   }
 
   for(const spec of specs){
-    const table=await ensureTable(api,cfg.base,spec,state,tables);
     const rows=spec.pick(data);
     const tableHash=fingerprint(rows);
+    if(options.overviewOnly){
+      if(!state.tables[spec.name]?.id||state.tables[spec.name]?.hash!==tableHash)throw Error('sync_catalog_first');
+      continue;
+    }
+    const table=await ensureTable(api,cfg.base,spec,state,tables);
     const result=await syncRows(api,cfg.base,table,rows,spec);
     Object.assign(state.tables[spec.name],{id:table,name:spec.name,hash:tableHash,count:rows.length});
     state.updatedAt=now;
@@ -243,8 +254,10 @@ export async function syncCloudLibrary(options={}){
     name:spec.name,
     url:`${origin}/base/${cfg.base}?table=${encodeURIComponent(state.tables[spec.name].id)}`
   }));
+  const wiki=wikiLink();
+  if(wiki)links.unshift({name:'科学专题 Wiki',url:wiki});
 
-  try{
+  if(!options.overviewOnly)try{
     const config=options.miaodaConfig?await options.miaodaConfig():await miaodaConfig();
     if(!config)throw Error('miaoda_unconfigured');
     let native;

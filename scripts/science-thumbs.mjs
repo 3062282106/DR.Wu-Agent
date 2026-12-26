@@ -23,3 +23,7 @@ for(const {name} of records){
  }catch{failed++}
 }
 console.log({created,failed});
+if(process.argv.includes('--pmc')){
+ const {rebuildPmcIndex}=await import('../src/pmc-index.mjs');
+ console.log(rebuildPmcIndex());
+}

@@ -3,6 +3,7 @@ import {existsSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {miaodaConfig,uploadFile} from '../src/miaoda.mjs';
+import {setTimeout as delay} from 'node:timers/promises';
 
 const root=fileURLToPath(new URL('..',import.meta.url));
 const imageDir=join(root,'output','science-images');
@@ -62,7 +63,7 @@ if(!jobs.length){
  process.exit(0);
 }
 
-let uploaded=0,errors=0,cursor=0;
+let uploaded=0,errors=0,cursor=0,retryAfter=0;
 async function worker(){
  for(;;){
   const at=cursor++;
@@ -72,7 +73,15 @@ async function worker(){
    const bytes=readFileSync(file),kind=imageType(bytes);
    if(!kind||bytes.length>8*1024*1024)throw Error('unsupported_image');
    const safeName='science-'+createHash('sha256').update(key).digest('hex').slice(0,20)+kind[1];
-   const result=await uploadFile(bytes,safeName,kind[0],cfg);
+   let result;
+   for(let attempt=0;;attempt++){
+    if(retryAfter>Date.now())await delay(retryAfter-Date.now());
+    try{result=await uploadFile(bytes,safeName,kind[0],cfg);break}
+    catch(e){
+     if(e.message!=='miaoda_upload_429'||attempt>=4)throw e;
+     retryAfter=Date.now()+2000*(2**attempt);
+    }
+   }
    mapping.items[key]={
     url:new URL(result.fileUrl,cfg.baseUrl+'/').href,
     fileName:result.fileName,
@@ -88,7 +97,7 @@ async function worker(){
   }
  }
 }
-await Promise.all(Array.from({length:Math.min(4,jobs.length)},worker));
+await Promise.all(Array.from({length:Math.min(2,jobs.length)},worker));
 const result={total:index.length,mapped:Object.keys(mapping.items).length,uploaded,errors};
 console.log(JSON.stringify(result));
 if(errors)process.exitCode=1;

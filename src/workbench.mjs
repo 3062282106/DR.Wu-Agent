@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {home} from './bridge.mjs';
 import {miaodaConfig} from './miaoda.mjs';
 import {origin,manifest} from './config.mjs';
+import {setTimeout as delay} from 'node:timers/promises';
 
 const state=join(home,'science-api.json');
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -52,7 +53,14 @@ export async function sendCatalog(cfg,rows,call=callScience){
  const parts=Math.ceil(total/50);
  for(let i=0;i<parts;i++){
   const items=rows.slice(i*50,i*50+50);
-  const reply=await call(cfg,'batch',{revision,total,part:i+1,parts,items});
+  let reply;
+  for(let attempt=0;;attempt++){
+   try{reply=await call(cfg,'batch',{revision,total,part:i+1,parts,items});break}
+   catch(e){
+    if(e.message!=='science_http_429'||attempt>=4)throw e;
+    await delay(2000*(2**attempt));
+   }
+  }
   if(reply.revision!==revision||reply.part!==i+1||reply.accepted!==items.length)throw Error('science_batch_'+(i+1));
  }
  const done=await call(cfg,'capabilities');

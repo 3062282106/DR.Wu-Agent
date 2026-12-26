@@ -2,6 +2,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {join} from 'node:path';
 import {home} from './bridge.mjs';
 import {methodHints} from './methods.mjs';
+import {pmcHits} from './pmc-search.mjs';
+import {pmcFile} from './pmc-index.mjs';
 export const foundationFile=join(home,'foundation.sqlite');
 import {existsSync} from 'node:fs';
 function cachedFigure(url){
@@ -25,7 +27,36 @@ export function expression(q){
  return parts.map(t=>[...new Set((groups.find(g=>g.includes(t))||[t]).map(words).filter(Boolean))])
  .filter(g=>g.length).map(g=>'('+g.map(w=>'"'+w+'"').join(' OR ')+')').join(' AND ');
 }
-export function foundation(file=foundationFile,write=false){
+// BM25 scores are not comparable across SQLite indexes. Combine within-index
+// position and matched terms, then deduplicate before limiting the context.
+export function mergeHits(query,original,candidates){
+ const terms=query.trim().toLowerCase().split(/\s+/).slice(0,6).map(t=>
+  (groups.find(g=>g.includes(t))||[t]).map(words).filter(Boolean));
+ const rank=(hit,i)=>{
+  const title=' '+words(hit.title)+' ',body=' '+words(hit.text)+' ';
+  const contains=(s,group)=>group.some(t=>s.includes(' '+t+' '));
+  let score=2/(i+2);
+  for(const g of terms){
+   if(contains(title,g))score+=1.25;
+   if(contains(body,g))score+=1;
+  }
+  if(/^Abstract(?:$| · )/.test(hit.chapter))score-=0.35;
+  if(/^Historical OCR/.test(hit.chapter))score-=3;
+  return {hit,score};
+ };
+ const ids=new Set(),dois=new Set(),out=[];
+ const sorted=[...original.map(rank),...candidates.map(rank)].sort((a,b)=>b.score-a.score);
+ for(const {hit} of sorted){
+  const doi=hit.doi?.trim().toLowerCase();
+  if(ids.has(hit.id)||(doi&&dois.has(doi)))continue;
+  ids.add(hit.id);if(doi)dois.add(doi);
+  out.push(hit);
+  if(out.length===3)break;
+ }
+ return out;
+}
+
+export function foundation(file=foundationFile,write=false,pmcPath=file===foundationFile&&!write?pmcFile:null){
  const db=new DatabaseSync(file,{readOnly:!write});
  if(write)db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY,hash TEXT UNIQUE,meta TEXT); CREATE VIRTUAL TABLE IF NOT EXISTS bits USING fts5(id UNINDEXED,n UNINDEXED,title,heading,body,raw UNINDEXED);");
  const relevant=t=>!/· Preface$|dietary limonene|glove resistance|marfan syn|in the central nervous system|insect repellent|food preservation|plant disease|fish fillet|meat quality|edible coating|glioma treatment|insecticidal delivery|schizophrenia|in wheat|pâtés|in textiles|wastewater|food packaging|canine|dog skin|bovine|retracted article|alzheimer|ulcerative colitis|masld|in pets|glioblastoma|amphibian|tactile e-skin|selenium yeast|fish skin|porcine meat|broiler|poultry/i.test(t);
@@ -57,13 +88,27 @@ export function foundation(file=foundationFile,write=false){
    seen.add(r.id);
    const meta=JSON.parse(db.prepare('SELECT meta FROM docs WHERE id=?').get(r.id).meta);
    if(!relevant(meta.title))continue;
-   if(/mouse|murine|mice|rat model|zebrafish|in vivo in rats/i.test(meta.title))meta.warning='动物研究，不可直接推断人体效果';
-   if(!meta.warning&&/in vitro|ex vivo|reconstructed human|cell culture|cultured human/i.test(meta.title))meta.warning='标题提示离体或模型研究，需核对是否有人体数据';
    const adjacent=expand?db.prepare('SELECT raw FROM bits WHERE rowid BETWEEN ? AND ? AND id=? AND n<>? ORDER BY n').all(r.rowid-1,r.rowid+1,r.id,r.n).map(x=>JSON.parse(x.raw)):undefined;
-   hits.push({...display(meta),...b,adjacent,methods:methodHints(q+' '+b.chapter+' '+b.text).slice(0,2).map(x=>x.方法),status:'正文摘录，未人工核实'});
-   if(hits.length===3)break
+   hits.push({...display(meta),...b,adjacent,status:'正文摘录，未人工核实'});
+   if(hits.length===8)break
   }
-  return hits
+  let candidates=[];
+  try{candidates=pmcHits(pmcPath,q,match,scope,expand)}
+  catch{ /* A missing or locked secondary index should not disable the original library. */ }
+  candidates=candidates.filter(hit=>{
+   if(!relevant(hit.title))return false;
+   if(scope==='image'){
+    if(!cachedFigure(hit.figure))return false;
+    hit.localImage=true;
+   }
+   return true;
+  });
+  return mergeHits(q,hits,candidates).map(hit=>{
+   if(/mouse|murine|mice|rat model|zebrafish|in vivo in rats/i.test(hit.title))hit.warning='动物研究，不可直接推断人体效果';
+   else if(/in vitro|ex vivo|reconstructed human|cell culture|cultured human/i.test(hit.title))hit.warning='标题提示离体或模型研究，需核对是否有人体数据';
+   hit.methods=methodHints(q+' '+hit.chapter+' '+hit.text).slice(0,2).map(x=>x.方法);
+   return hit;
+  })
  }
  return {list,put,search,known:(id,hash)=>!!db.prepare('SELECT 1 FROM docs WHERE id=? AND hash=?').get(id,hash),close:()=>db.close()}
 }

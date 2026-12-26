@@ -11,6 +11,9 @@
     "setup": "setup.cmd",
     "science-backup": "node scripts/science-backup.mjs",
     "science-images": "node scripts/sync-science-images.mjs",
+    "wiki": "node scripts/wiki.mjs",
+    "wiki:refresh": "node scripts/refresh-wiki.mjs",
+    "wiki:publish": "node scripts/publish-wiki.mjs --publish",
     "team-inbox": "node scripts/team-inbox.mjs",
     "sync-cloud-library": "node scripts/sync-cloud-library.mjs"
   },

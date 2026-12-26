@@ -134,3 +134,42 @@ pi auth login openai-codex
 - `npm run science-backup` 仅导出标记 CC BY 的开放论文和章节正文、元数据和图注至 output。图片原件、品牌文档、团队上传、受限 PDF、凭据和对话均不在包内。加 `-- --upload 文件夹token` 指定已授权的飞书项目文件夹，CLI 需 drive:file:upload 和 drive:drive.metadata:readonly。回执不明时核对云盘再继续。用 `npm run science-backup -- --restore 备份路径` 恢复到 output 独立数据库，校验通过后再考虑切换，绝不直接替换在线库。
 - 科研方法在 skills 中，按需加载。普通自然语言与线上生图命令先由 Pi 判断，明确快速预览和定向改图保留捷径。待确认只在原话题由同一发起人确认，时限 30 分钟。近 30 分钟最新提案的简短负反馈作为本话题需深化标记，不自动共享。使用「任务编号 需深化 原因」或「任务编号 值得复用 原因」明确评价。团队标杆须由业务审核后经妙搭共享。
 - `node scripts/diagnostics.mjs` 统计最近 100 条日志中有明细的调用，分母为 input + read + write。这里只统计 Pi，图片生成调用不计入。
+## 本地 PMC 候选论文
+
+将 PMC EFetch 返回的 articleset XML 保存在固定的本机目录。依次从项目根目录执行下列离线步骤，检查每步结果后再继续。
+
+```powershell
+node scripts/import-pmc.mjs "C:\path\batch.xml" "C:\path\batch2.xml"
+node scripts/index-pmc.mjs
+node scripts/science-gallery.mjs --pmc
+node scripts/science-thumbs.mjs --pmc
+```
+
+正文库 `local/pmc-library.sqlite` 按 PMCID 更新。原始 XML 用于核对作者、分节摘要、配图和许可。最后一步重建 `local/pmc-index.sqlite`，与主库及备份分开。保留原始 XML 和两个本机数据库。仓库不包含数据。
+
+Pi 按需使用 `foundation_search` 联查两个本机库，按 PMCID 或 DOI 去重，每次最多返回三条。支持中英文关键词、PMCID 和 DOI。历史 OCR、仅摘要和候选正文采用不同标记，引用时需核对原文。图片依据论文 CC BY 链接和图注自动初筛，单图权属与科研适用性仍需人工复核。
+
+确认资料可供团队查阅后，先运行 `npm run science-images` 上传缺少的缩略图，再运行 `npm run sync-cloud-library` 更新既有多维表格、飞书总览和妙搭目录。遇到限流会退避，重新运行时复用已有缩略图映射。云端只接收论文目录、出处、图注和缩略图，PMC 正文、原始 XML 和本机路径留在本机。
+
+## LLM Wiki 科学专题
+
+在飞书发送「打开科学专题」可获取已发布的妙搭链接。普通问答中 Pi 自主选择 `wiki_search`，按主题读最多两页的简报，按 PMCID 回读专题实际选取的摘录。查更广的原文用 `foundation_search` 或外部检索。用户限定资料时沿用原有范围。专题不写入团队记忆，也不参与产品功效认证。
+
+专题只选用能识别 CC BY 许可的 PMC 论文片段。每页最多选读四篇，包含独立的来源编号、原文定位、研究差异、未决问题、双向关联和配图。原文撤回状态、科学结论、图像内容和单图权属仍需人工核实。没有检测到分歧不代表已有定论。
+
+### 更新方法
+
+在项目根目录运行。整理任务独立于聊天，不自动注册定时任务。命令失败时先检查报错，已验证的版本和已上传的缩略图可复用。
+
+| 命令 | 用途 |
+|---|---|
+| `npm run wiki -- --preview` | 仅核对专题可用来源数，无模型调用 |
+| `npm run wiki` | 按变化重建 Markdown 和关联索引，默认最多 24 个变化专题，每三个一批调用已配置的 Pi 模型 |
+| `node scripts/publish-wiki.mjs` | 校验引用与双向链接，生成可离线浏览的 `output/科学专题Wiki.html` |
+| `npm run wiki:publish -- --overview` | 在原有目录已同步后发布妙搭 HTML 作品，并更新飞书原有总览。相同版本跳过 |
+| `npm run wiki:refresh -- --collect=200 --publish` | 从 Europe PMC 找候选，经 PMC 公开云下载并核对原文，增量入库、整理专题、更新图库并同步。去掉 `--publish` 只在本机执行 |
+| `npm run wiki:refresh -- "D:\资料\batch.xml"` | 用自备 PMC articleset XML 更新本机索引、配图和专题 |
+
+新增主题可写在本机 `local/wiki/topics.json` 数组，字段与 `src/wiki-topics.mjs` 导出的对象一致。用稳定的英文 id，title 为中文题名，keywords 为英文论文标题关键词，aliases 为中英文别名，links 为相关专题 id。相同 id 覆盖默认配置。研究摘录未变时复用上次分析，图片和关联变化单独更新。
+
+生成的 Markdown 位于 `local/wiki/`，`published.json` 是机器人读取的已校验快照，`versions/` 保留历史分析，`history.jsonl` 记录版本变化。避免直接修改生成文件。妙搭使用已有文件与作品接口，团队可从飞书总览进入。Wiki 的 HTML 包含选读摘录和出处，不含私聊、企业原文、凭据或整篇论文。迁移电脑需另行迁移本机资料和索引，Git 只保存代码。
