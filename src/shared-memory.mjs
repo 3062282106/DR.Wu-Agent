@@ -3,6 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {options,preferences,preferenceIntent} from './context.mjs';
 import {feishuBase} from './bridge.mjs';
 import {libraryConfig} from './library.mjs';
+import {sensitive,relevantPreference} from './learning-signals.mjs';
 
 const sha=value=>createHash('sha256').update(value).digest('hex').slice(0,16);
 const text=v=>Array.isArray(v)?v.map(text).join(''):String(v?.text??v?.name??v??'');
@@ -17,12 +18,22 @@ const memoryTable='团队记忆库',configTable='偏好配置库';
 const day=86400000;
 const expires=r=>r.到期时间?Date.parse(r.到期时间):Infinity;
 const valid=(r,now)=>r.状态==='已确认' && expires(r)>now;
+const custom=['表达','视觉','选题','实验','证据'];
 const format=p=>Object.entries(p).map(([k,v])=>k+'='+v).join(' ');
+function relevant(p,q){
+  return Object.fromEntries(Object.entries(p).filter(([k])=>!custom.includes(k)||relevantPreference(k,q)));
+}
 function amend(base,change){
   if(change==='清空' || change==='已清空') return {};
   const next={...base};
   for(const entry of change.trim().split(/\s+/)){
     const [k,v,...extra]=entry.split(/[=＝]/);
+    if(custom.includes(k)&&!extra.length){
+      if(v==='清除')delete next[k];
+      else if(v?.length>=2&&v.length<=90&&!sensitive(v))next[k]=v;
+      else return;
+      continue;
+    }
     if(extra.length || !Object.hasOwn(options,k)) return;
     if(v==='清除') delete next[k];
     else if(options[k].includes(v)) next[k]=v;
@@ -31,7 +42,7 @@ function amend(base,change){
   return next;
 }
 const example='示例：形式=实验室 数量=3。也可以发送「清空」。';
-export const memoryHelp='\n/团队记忆 搜索 毛孔，/团队记忆 添加 经验内容。确认过的经验可跨群和私聊参考。/团队偏好 查看团队默认值。';
+export const memoryHelp='\n/团队记忆 搜索 毛孔，/团队记忆 添加 经验内容。确认过的经验可跨群和私聊参考。/团队偏好 查看团队默认值。负责人可私聊 /团队记忆 待审。';
 export const groupMemoryHelp='\n/群内偏好 形式=仪器 仅对自己在本群生效，也可发送 /群内偏好 沿用私聊。/群偏好 设置本群默认值。';
 export const memoryCommand=/^\/(?:群内偏好|群偏好|团队偏好|团队记忆)(?:\s|$)|^(?:请)?(?:帮我)?(?:记入团队记忆|团队记住|帮团队记住)[：:，, ]/u;
 
@@ -171,12 +182,20 @@ export function sharedMemory({api=feishuBase,config=libraryConfig(),now=Date.now
       if(!arg) return kind+'：'+(format(before)||'暂无')+'。'+example;
       if(scope==='team' && !admin) return '团队默认值由机器人负责人设置，你可以设置个人偏好。';
       const changes=preferenceIntent(arg)||arg;
+      if(!admin&&/(?:^|\s)(?:表达|视觉|选题|实验|证据)[=＝]/.test(changes))return '自由文本默认值请由机器人负责人设置。';
       const next=amend(before,changes);
       if(!next) return example;
       if(format(next)===format(before)) return kind+'没有变化。';
       await write(configTable,{偏好内容:format(next)||'已清空',偏好编号:'P-'+randomUUID().slice(0,8),范围类型:scope==='team'?'团队':'群组',
-        范围标识:scope,偏好项:'平台 形式 出镜 数量',状态:'已确认',更新时间:stamp,变更记录:'原设置 '+(format(before)||'无')+'，本次 '+changes},'偏好编号');
+        范围标识:scope,偏好项:Object.keys(next).join(' ')||'已清空',状态:'已确认',更新时间:stamp,变更记录:'原设置 '+(format(before)||'无')+'，本次 '+changes},'偏好编号');
       return '已保存'+kind+'，'+(format(next)||'已清空')+'。';
+    }
+    if(/^待审(?:核)?(?:\s+\d{1,4})?$/.test(arg)){
+      if(!admin||room)return '仅限负责人私聊查看待审经验。';
+      const items=state.rows.filter(r=>r.状态==='待确认'&&r.适用范围==='团队'&&r.记忆编号&&expires(r)>now());
+      const page=Math.max(1,Number(arg.split(/\s+/)[1])||1);
+      return ['待审经验 '+items.length+' 条 · 第 '+page+' 页',...items.slice(6*(page-1),6*page).map(r=>r.记忆编号+'　'+r.经验摘要?.slice(0,400)),
+        '发送 /团队记忆 确认 M-编号 或 /团队记忆 停用 M-编号。下一页用 /团队记忆 待审 '+(page+1)].join('\n');
     }
     if(!arg) return '团队记忆支持「添加 内容」「搜索 关键词」。负责人可用「确认 编号」「停用 编号」「替代 编号 新内容」。只有已确认且有效的记录会用于回答。';
     if(arg.startsWith('搜索 ')) return recall(state,arg.slice(3)).map(r=>r.id+' '+r.note).join('\n')||'没有匹配的已确认经验。';
@@ -218,7 +237,7 @@ export function sharedMemory({api=feishuBase,config=libraryConfig(),now=Date.now
           await chain;
           if(!cached) state=await load();
         }
-        return {local,shared:{...defaults(state,'team'),...(who.room?defaults(state,who.room):{})},items:recall(state,q)};
+        return {local,shared:relevant({...defaults(state,'team'),...(who.room?defaults(state,who.room):{})},q),items:recall(state,q)};
       }catch{report('memory_unavailable');return {local,shared:{},items:[]};}
     },
     command(q,who){

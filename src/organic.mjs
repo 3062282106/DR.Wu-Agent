@@ -87,7 +87,7 @@ function sheetFace(g,i){
 }
 export function tissueFinish(material,g,o,index){
  const fiber=o.shape==='fiber',sheet=o.shape==='sheet';
- Object.assign(material,tissueMaps(),{bumpScale:fiber?.002:sheet?.0035:.008,specularIntensity:fiber?.46:.28,ior:1.38});
+ Object.assign(material,tissueMaps(),{bumpScale:fiber?.0012:sheet?.002:.003,specularIntensity:fiber?.22:.16,ior:1.38});
  // Soft transmitted edge on thin tissues. Use the object's own tint and normals, not a white clear coat.
  const prev=material.onBeforeCompile;
  material.onBeforeCompile=shader=>{
@@ -103,7 +103,7 @@ export function tissueFinish(material,g,o,index){
     float tissue=texture2D(map,wM*.69).r-.85;
     float fine=texture2D(map,pM*13.6).r-.85;
     float microrelief=clamp(.68+.85*tissue+.63*granule+1.6*grain+2.95*fine,.16,1.6);
-    diffuseColor.rgb*=microrelief*microrelief;
+    diffuseColor.rgb*=mix(.95,clamp(microrelief,.48,1.25),.47);
    `);
   }
   if(fiber){
@@ -122,7 +122,7 @@ export function tissueFinish(material,g,o,index){
    vec3 lightThrough=normalize(mat3(viewMatrix)*vec3(-.48,.82,-.31));
    float forward=clamp(.51+dot(lightThrough,normal)*.49,0.,1.);
    vec3 tintThrough=sqrt(max(diffuseColor.rgb,vec3(0.)));
-   outgoingLight+=tintThrough*(.014+.095*forward+.32*edgeLoss*edgeLoss*forward);
+   outgoingLight+=tintThrough*(.014+.095*forward+.15*edgeLoss*edgeLoss*forward);
    #include <opaque_fragment>`);
  };
  material.customProgramCacheKey=()=>prev.toString()+(fiber?'fiber':o.shape==='mosaic'||o.shape==='field'?'mosaic':'tissue');

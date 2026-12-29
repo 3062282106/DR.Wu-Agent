@@ -1,3 +1,6 @@
+import {skinSections,skinCutaway,skinMaterialMap} from './skin-section.mjs';
+import {cutaway,sectionMaterial} from './section.mjs';
+import {signalRenderer} from './signal-volume.mjs';
 import {mosaicGeometry} from './mosaic.mjs';
 import {organicGeometry,tissueFinish} from './organic.mjs';
 import {background,macroLens} from './studio.mjs';
@@ -24,16 +27,31 @@ const surfaceView=subject?.finish==='skin'&&['field','pore','surface'].includes(
  !subject.rotate.some(Boolean)&&!data.orbitDegrees&&!data.sweep&&data.camera[1]>0&&
  subject.at.every((x,i)=>x===subject.to[i])&&subject.size.every((x,i)=>x===subject.endSize[i]);
 const segments=subject?.shape==='field'?128:68;
-if(surfaceView&&!subject.endFormula&&!subject.formula?.split(/\s+/).includes('t')){
+if((data.signals&&data.objects.every(o=>o.endGap==null&&o.endBend==null&&o.endRipple==null&&!o.endTrace&&!o.formula&&o.shape!=='cap'&&o.at.every((v,i)=>o.to[i]===v&&o.size[i]===o.endSize[i])))||surfaceView&&!subject.endFormula&&!subject.formula?.split(/\s+/).includes('t')){
  renderer.shadowMap.autoUpdate=false;
  renderer.shadowMap.needsUpdate=true;
 }
 const scene=new T.Scene(),camera=new T.OrthographicCamera(-5,5,3,-3,.01,100);
+const signals=signalRenderer(T,data.signals||[]);
+let showSignal=true;
+if(data.signals?.length){
+ const btn=$('#signal');btn.hidden=false;
+ btn.onclick=()=>{showSignal=!showSignal;btn.textContent=showSignal?'隐藏信号':'显示信号';dirty=true};
+}
+if(data.compareLabels&&!coats.length){
+ for(const label of data.compareLabels){
+  const span=document.createElement('span');span.textContent=label;$('#panels').append(span);
+ }
+ $('#a').textContent='起点';$('#b').textContent='终点';
+}
 const tissue=data.objects.some(o=>o.finish==='tissue');
 const tessellated=data.objects.some(o=>o.shape==='mosaic');
 const network=data.objects.filter(o=>o.shape==='fiber').length>=3;
+const hasSection=data.objects.some(o=>o.section);
+const skinStack=hasSection&&skinSections(data);
 const dark=data.backdrop?data.backdrop==='dark':tissue||data.sweep;
 scene.background=background(dark);
+if(dark)$('#tags').classList.add('night');
 const grain=new Uint8Array(512*512);let seed=17;
 for(let i=0;i<grain.length;i++){seed=seed*16807%2147483647;grain[i]=seed%256;}
 const bump=new T.DataTexture(grain,512,512,T.RedFormat);
@@ -53,16 +71,22 @@ if(!diffuseOnly){
  room.dispose();env.dispose();
  scene.environmentIntensity=tissue?.18:.32;
 }
-const lamp=new T.DirectionalLight(0xfff4eb,tissue?2.12:1.75);
+// Derive a single studio exposure from base colours for the whole sequence.
+const substrate=data.objects.filter(o=>o.section);
+const luminance=substrate.reduce((sum,o)=>{
+ const c=new T.Color(o.color);return sum+.2126*c.r+.7152*c.g+.0722*c.b;
+},0)/Math.max(1,substrate.length);
+const gain=hasSection&&data.optics!=='reflectance'?T.MathUtils.clamp(1.18-.36*luminance,.9,1.15):1;
+const lamp=new T.DirectionalLight(0xfff4eb,tissue?2.12*gain:1.75);
 if(surfaceView){lamp.position.set(-6,4,-2);lamp.intensity=1.94;}
 else lamp.position.set(-4.8,6,3.8);
 lamp.castShadow=true;
-const resolution=diffuseOnly&&canvas.clientWidth<800?1024:2048;
+const resolution=(diffuseOnly&&canvas.clientWidth<800)||data.objects.length>24?1024:2048;
 lamp.shadow.mapSize.set(resolution,resolution);lamp.shadow.normalBias=.009;
 lamp.shadow.bias=-.00012;
 Object.assign(lamp.shadow.camera,{left:-9,right:9,top:9,bottom:-9});
 lamp.shadow.camera.updateProjectionMatrix();
-scene.add(lamp,new T.HemisphereLight(0xfffaf7,0xb4a6a5,diffuseOnly?.48:tissue?.22:.38));
+scene.add(lamp,new T.HemisphereLight(0xfffaf7,0xb4a6a5,hasSection?.97*gain:diffuseOnly?.48:tissue?.22:.38));
 function geometry(k){
  if(k==='field'){const g=new T.BoxGeometry(1,1,1,segments,1,segments);return g;}
  if(k==='cap')return new T.LatheGeometry(Array.from({length:41},(_,i)=>new T.Vector2(i/40,1-i/40)),80);
@@ -265,9 +289,9 @@ const objects=data.objects.map((o,index)=>{
  }
  if(coats.length)coating(material);
  const organic=['mosaic','cell','sheet','fiber'].includes(o.shape);
- const geo=o.shape==='mosaic'?mosaicGeometry(o,index):organic?organicGeometry(o,index):geometry(o.shape);
+ const geo=o.section?(skinStack?skinCutaway(o):cutaway(o)):o.shape==='mosaic'?mosaicGeometry(o,index):organic?organicGeometry(o,index):geometry(o.shape);
  if(organic&&o.finish==='tissue'&&geo.hasAttribute('color'))material.vertexColors=true;
- if(o.finish==='tissue'&&!water)tissueFinish(material,geo,o,index);
+ if(o.finish==='tissue'&&!water){if(o.section){if(skinStack)skinMaterialMap(o,material);else sectionMaterial(o,material)}else tissueFinish(material,geo,o,index);signals.attach(material)}
  const mesh=new T.Mesh(geo,material);
  let edge;
  if(o.finish==='skin'&&['field','surface','pore','wave'].includes(o.shape)){
@@ -296,7 +320,9 @@ const objects=data.objects.map((o,index)=>{
  const f=end?(x,z,t)=>T.MathUtils.lerp(base(x,z,t),end(x,z,t),t*t*(3-2*t)):base;
  const tint=o.endColor?new T.Color(o.endColor):null,initial=(material.color??material.uniforms?.tint?.value)?.clone();
  const mask=o.mask?program(o.mask):null;
- const dynamicMask=Boolean(mask&&o.mask.trim().split(/\s+/).includes('t'));
+ const explicitMaskTime=Boolean(mask&&o.mask.trim().split(/\s+/).includes('t'));
+ const dynamicMask=Boolean(mask&&o.mask.replace(/\bt\s+0\s+\*/g,'0').trim().split(/\s+/).includes('t'));
+ let painted=false;
  const temp=new T.Color();
  if(mask&&material.color){
   material.vertexColors=true;
@@ -332,6 +358,15 @@ const objects=data.objects.map((o,index)=>{
   const grid=new Map(top.map(i=>[key(i),i]));
   for(const i of bottom)pairs.push([i,grid.get(key(i))]);
  }
+ // A one-axis field has identical values along each row or column.
+ const axes=(o.formula||'')+' '+(o.endFormula||'');
+ const singleAxis=f&&(!/\bu\b/.test(axes)?'Z':!/\bv\b/.test(axes)?'X':null);
+ const lines=new Map();
+ if(singleAxis)for(const i of top){
+  const k=singleAxis==='Z'?p.getZ(i):p.getX(i);
+  if(!lines.has(k))lines.set(k,[]);
+  lines.get(k).push(i);
+ }
  const cachedShape=f&&!varies(o.formula)&&!varies(o.endFormula);
  for(const i of top){
   const x=2*p.getX(i),z=2*p.getZ(i);
@@ -343,7 +378,7 @@ const objects=data.objects.map((o,index)=>{
  }
  mesh.rotation.set(...o.rotate.map(T.MathUtils.degToRad));
  mesh.castShadow=!water;mesh.receiveShadow=true;scene.add(mesh);
- if(panes===1&&o.tag&&tags.length<3){
+ if(panes===1&&o.tag&&tags.length<6){
   const el=document.createElement('span');el.textContent=o.tag;$('#tags').append(el);tags.push({mesh,el});
  }
  return t=>{
@@ -353,13 +388,16 @@ const objects=data.objects.map((o,index)=>{
   if(tint&&initial){
    const phase=t*t*(3-2*t);
    if(mask&&material.color){
+    if(!painted||!explicitMaskTime||dynamicMask){
+    painted=true;
     const colors=mesh.geometry.attributes.color;
     for(const i of top){
      const w=dynamicMask?Math.max(0,mask(2*p.getX(i),2*p.getZ(i),t)):weights[i];
-     temp.lerpColors(initial,tint,dynamicMask?w:phase*w);
+     temp.lerpColors(initial,tint,explicitMaskTime?w:phase*w);
      colors.setXYZ(i,temp.r,temp.g,temp.b);
     }
     colors.needsUpdate=true;
+    }
    }else{
     (material.color??material.uniforms.tint.value).lerpColors(initial,tint,phase);
     if(edge)edge.color.copy(material.color).multiplyScalar(.63);
@@ -376,7 +414,12 @@ const objects=data.objects.map((o,index)=>{
   if(f&&(!built||dynamicField)){
    built=true;
    const phase=t*t*(3-2*t);
-   for(const i of top)p.setY(i,cachedShape?T.MathUtils.lerp(fromY[i],toY[i],phase):f(p.getX(i)*2,p.getZ(i)*2,t));
+   if(singleAxis&&!cachedShape){
+    for(const indices of lines.values()){
+     const i=indices[0],height=f(2*p.getX(i),2*p.getZ(i),t);
+     for(const j of indices)p.setY(j,height);
+    }
+   }else for(const i of top)p.setY(i,cachedShape?T.MathUtils.lerp(fromY[i],toY[i],phase):f(p.getX(i)*2,p.getZ(i)*2,t));
    for(const [i,j] of pairs)p.setY(i,p.getY(j)-o.thickness);
    p.needsUpdate=true;mesh.geometry.computeVertexNormals();mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();
   }
@@ -437,7 +480,7 @@ function projectedExtent(o){
  return extent;
 }
 const extent=autoClose&&!surfaceView&&!volumeView?projectedExtent(caps[0]):null;
-const defaultClose=autoClose&&data.framing!=='full'&&(volumeView?(data.framing==='macro'||network&&!tags.length):
+const defaultClose=autoClose&&!data.compareLabels&&!data.signals&&data.framing!=='full'&&(volumeView?(data.framing==='macro'||network&&!tags.length):
   !surfaceView||data.framing==='macro'||(subject.shape==='field'&&!subject.tag&&(!subject.profile||subject.endFormula||subject.formula.split(/\s+/).includes('t'))));
 let closeUp=defaultClose;
 const target=surfaceView?new T.Vector3(...subject.at):c;
@@ -464,18 +507,22 @@ function focus(){
 }
 macro.hidden=!autoClose;
 macro.onclick=()=>{closeUp=!closeUp;focus();dirty=true};
+if(data.compareLabels){const angle=controls.getAzimuthalAngle();const tilt=controls.getPolarAngle();controls.minAzimuthAngle=angle-.52;controls.maxAzimuthAngle=angle+.52;controls.minPolarAngle=Math.max(.05,tilt-.46);controls.maxPolarAngle=Math.min(Math.PI-.05,tilt+.46);controls.rotateSpeed=.55}
 controls.minZoom=.4;controls.maxZoom=5;controls.update();controls.saveState();
-function fit(){
+function fit(rotationOnly=false){
  const w=canvas.clientWidth,h=canvas.clientHeight,r=w/h/panes;
+ const pad=tags.length&&w>650?Math.min(148,w*.155):0;
  const v=Math.max(...[new T.Vector3(1,0,0),new T.Vector3(0,1,0)].map((a,i)=>{
-  a.applyQuaternion(camera.quaternion);return (Math.abs(a.x)*dim.x+Math.abs(a.y)*dim.y+Math.abs(a.z)*dim.z)/(i?1:r);
+  a.applyQuaternion(camera.quaternion);return (Math.abs(a.x)*dim.x+Math.abs(a.y)*dim.y+Math.abs(a.z)*dim.z)/(i?1:r*(1-2*pad/w));
  }),.25)*.60;
  Object.assign(camera,{left:-v*r,right:v*r,top:v,bottom:-v});camera.updateProjectionMatrix();
- renderer.setSize(w,h,false);
- if(autoClose)focus();
+ if(!rotationOnly){renderer.setSize(w,h,false);if(autoClose)focus()}
 }
 fit();new ResizeObserver(()=>{fit();dirty=true}).observe(canvas);
-const duration=(data.seconds??8.5)*1000;let playing=true,start=null,dirty=true;controls.addEventListener("change",()=>dirty=true);
+const duration=(data.seconds??8.5)*1000;let playing=true,start=null,dirty=true;controls.addEventListener("change",()=>{
+ if(data.compareLabels&&!closeUp)fit(true);
+ dirty=true;
+});
 const labels=$('#labels');
 labels.hidden=!tags.length;
 labels.onclick=()=>{
@@ -489,7 +536,7 @@ const grayscale=hex=>{
  return Math.max(...rgb)-Math.min(...rgb)<8;
 };
 const mono=data.optics==='reflectance'||(!data.optics&&dark&&tessellated&&data.objects.every(o=>grayscale(o.color)&&!o.endColor));
-const lens=volumeView&&!data.objects.some(o=>o.finish==='water'||o.profile)?macroLens(renderer,scene,camera,network&&dark,mono):null;
+const lens=volumeView&&!hasSection&&!data.objects.some(o=>o.finish==='water'||o.profile)?macroLens(renderer,scene,camera,network&&dark,mono):null;
 function toggle(b){playing=b;play.textContent=b?'暂停':+range.value===1000?'重播':'播放';}
 let comparing=false,resume=false;
 const compare=$('#compare');
@@ -511,10 +558,20 @@ const initialEye=camera.position.clone().sub(c),axis=new T.Vector3(0,1,0);
 let manual=false;
 controls.addEventListener('start',()=>{manual=true});
 $('#reset').addEventListener('click',()=>{manual=false});
+if(data.compareLabels)$('#panels').classList.add('pair');
+let lastStep;
+const steps=(data.cues||[]).filter(c=>c.text.match(/[｜|]/)).filter((c,i,arr)=>{
+ const label=x=>x.text.split(/[｜|]/)[0].trim().replace(/\s/g,'').toLowerCase();
+ return !i||label(c)!==label(arr[i-1]);
+}).map(({text,at})=>{
+ const btn=document.createElement('button');btn.textContent=text.split(/[｜|]/)[0].slice(0,18);
+ btn.onclick=()=>{range.value=Math.round(at*1000);range.oninput()};
+ $('#steps').append(btn);return {btn,at};
+});
 function render(now){
  if(playing){
-  start??=now-duration*Number(range.value)/1000;
-  range.value=Math.min(1000,Math.floor((now-start)*1000/duration));
+  start??=performance.now()-duration*Number(range.value)/1000;
+  range.value=Math.min(1000,Math.floor((performance.now()-start)*1000/duration));
   if(+range.value>=1000){dirty=true;toggle(false)}
  }
  if(playing||dirty){const t=comparing?0:range.value/1000;
@@ -526,6 +583,8 @@ function render(now){
   const direction=camera.position.clone().sub(c).normalize();
   const scale=1.25/Math.max(.04,direction.y);
   lightPosition.value=-(direction.x*(-.22)+direction.z*.975)*scale+(data.sweep?(t-.5)*.72:0);
+  signals.update(showSignal?t:0);
+  if(!showSignal)signals.clear();
   if(lens)lens(c,Math.max(dim.x,dim.y,dim.z),Math.max(dim.z,dim.y*.45));
   else if(!coats.length)renderer.render(scene,camera);
   else{
@@ -545,20 +604,32 @@ function render(now){
    renderer.setViewport(0,0,w,h);
   }
   const cue=data.cues?.filter(x=>x.at<=t).at(-1)?.text;
-  $('#cue').textContent=comparing?'初始状态　松开返回当前画面':(cue||(t===1?data.after:data.before+' → '+data.after));
-  const boxes=[];
+  const caption=comparing?'初始状态　松开返回当前画面':(cue||(t===1?data.after:data.before+' → '+data.after));
+  if($('#cue').textContent!==caption)$('#cue').textContent=caption;
+  const w=canvas.clientWidth,h=canvas.clientHeight;
+  const slots=[[],[]];
   for(const {mesh,el} of tags){
    const pos=mesh.position.clone().project(camera);
-   el.hidden=Math.abs(pos.x)>1||Math.abs(pos.y)>1||Math.abs(pos.z)>1;
+   el.hidden=Math.abs(pos.x)>1||Math.abs(pos.y)>1||Math.abs(pos.z)>1||$('#tags').hidden;
    if(el.hidden)continue;
-   const half=el.offsetWidth/2+6;
-   const x=T.MathUtils.clamp((pos.x+1)*canvas.clientWidth/2,half,canvas.clientWidth-half);
-   const base=(1-pos.y)*canvas.clientHeight/2;
-   let y=base-23;
-   while(boxes.some(b=>Math.abs(b.x-x)<half+b.half&&Math.abs(b.y-y)<32))y-=34;
-   el.hidden=y<30;
-   if(!el.hidden){boxes.push({x,y,half});el.style.left=x+'px';el.style.top=y+'px';el.style.setProperty('--stem',(base-y)+'px')}
+   const x=(1+pos.x)*w/2,y=(1-pos.y)*h/2;
+   const right=x>w/2;
+   let row=T.MathUtils.clamp(y,18,h-18);
+   const used=slots[+right];
+   for(let i=1;i<16&&used.some(v=>Math.abs(v-row)<31);i++){
+    row=T.MathUtils.clamp(y+(i%2?-1:1)*Math.ceil(i/2)*32,18,h-18);
+   }
+   if(used.some(v=>Math.abs(v-row)<30)){el.hidden=true;continue}
+   used.push(row);
+   const width=el.offsetWidth,at=right?w-width-9:9;
+   const dx=x-(right?at:at+width),dy=y-row;
+   el.style.left=at+'px';el.style.top=row+'px';
+   el.style.setProperty('--from',right?'0':'100%');
+   el.style.setProperty('--length',Math.hypot(dx,dy)+'px');
+   el.style.setProperty('--angle',Math.atan2(dy,dx)+'rad');
   }
+  const active=steps.filter(x=>x.at<=t).at(-1);
+  if(active!==lastStep){lastStep?.btn.classList.remove('active');active?.btn.classList.add('active');lastStep=active}
   dirty=false;}
  requestAnimationFrame(render);
 }

@@ -6,6 +6,40 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pipeline} from 'node:stream/promises';
 
+export function readPost(type,data){
+ if(type==='image')return {keys:[data.image_key],text:''};
+ const post=data.zh_cn||data.en_us||data,keys=[];
+ const lines=(post.content||[]).map(row=>row.map(x=>{
+  if(x.tag==='img')keys.push(x.image_key);
+  if(x.tag==='text'||x.tag==='a')return x.text||x.href||'';
+  return '';
+ }).join(''));
+ return {keys,text:[post.title,...lines].filter(Boolean).join('\n').trim()};
+}
+
+export async function messageImage(client,message,keys){
+ if(keys.length!==1)throw Error('image_count');
+ const file_key=keys[0];
+ if(!/^img_[\w-]{1,240}$/.test(file_key))throw Error('image_key');
+ const res=await client.im.messageResource.get({path:{message_id:message,file_key},params:{type:'image'}},{timeout:15000});
+ const chunks=[];let size=0;
+ await pipeline(res.getReadableStream(),async stream=>{
+  for await(const b of stream){
+   if((size+=b.length)>12*1024**2)throw Error('image_size');
+   chunks.push(b);
+  }
+ },{signal:AbortSignal.timeout(20000)});
+ const input=Buffer.concat(chunks);
+ const fmt=input.readUInt16BE()===0xffd8?'jpeg_pipe':input.readUInt32BE()===0x89504e47?'png_pipe':
+  input.toString('ascii',8,12)==='WEBP'?'webp_pipe':null;
+ if(!fmt)throw Error('image_format');
+ return new Promise((resolve,reject)=>{
+  const child=execFile('ffmpeg',['-v','error','-protocol_whitelist','pipe','-max_pixels','36000000','-f',fmt,'-i','pipe:0','-frames:v','1','-vf','scale=min(1920\\,iw):min(1920\\,ih):force_original_aspect_ratio=decrease','-q:v','2','-c:v','mjpeg','-f','image2pipe','pipe:1'],
+   {windowsHide:true,timeout:12000,maxBuffer:6*1024**2,encoding:'buffer'},(err,out)=>err||!out.length?reject(Error('image_decode')):resolve(out));
+  child.stdin.on('error',()=>{});child.stdin.end(input);
+ });
+}
+
 const run=promisify(execFile);
 export async function sampleVideo(client,message,file_key){
  const dir=await mkdtemp(join(tmpdir(),'dw-video-'));

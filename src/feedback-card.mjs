@@ -31,7 +31,7 @@ const reasonsByKind={
     ['misaligned','没对齐需求'],['unclear','表述不清'],['other','其他']
   ]
 };
-const defaults={answer:'answer',research:'research',topic:'topic',image:'image',three:'three',video:'video',shoot_plan:'shoot_plan'};
+const defaults={answer:'answer',research:'research',topic:'topic',image:'image',three:'three',html:'three',video:'video',shoot_plan:'shoot_plan'};
 
 export function feedbackReasons(kind){
   return reasonsByKind[defaults[kind]||'answer']||common;
@@ -65,7 +65,7 @@ export function feedbackElements({id,kind='answer',state='initial'}){
   const k=defaults[kind]||'answer';
   if(state==='reasons'){
     return [
-      {tag:'markdown',element_id:'feedback_prompt',content:'**已记录：需改进**\n下面只是可选标签，不选也可以。你也可以直接回复具体哪里有问题。'},
+      {tag:'markdown',element_id:'feedback_prompt',content:'**已记录：需改进**\n下面只是可选标签，不选也可以。你也可以直接回复具体哪里有问题。　'+id},
       ...rows(feedbackReasons(k),id)
     ];
   }
@@ -76,7 +76,7 @@ export function feedbackElements({id,kind='answer',state='initial'}){
     return [{tag:'markdown',element_id:'feedback_prompt',content:'已记录：**需改进**。原因不是必填，你可以直接用自然语言继续说明问题。'}];
   }
   return [
-    {tag:'markdown',element_id:'feedback_prompt',content:'这次回答或生成结果有帮助吗？'},
+    {tag:'markdown',element_id:'feedback_prompt',content:'这次回答有帮助吗？也可直接回复反馈。'},
     {
       tag:'column_set',element_id:'feedback_actions_0',
       columns:[
@@ -110,7 +110,7 @@ export function withFeedbackState(card,{id,kind='answer',state='initial',reason=
   const elements=feedbackElements({id,kind,state});
   if(state==='saved_down'&&reason){
     const label=feedbackReasonLabel(kind,reason);
-    elements[0].content='已记录：**需改进**'+(label?' · '+label:'')+'。原因不是必填，你可以直接用自然语言继续说明问题。';
+    elements[0].content='已记录：**需改进**'+(label?' · '+label:'')+'。可以直接回复补充。　'+id;
   }
   next.body.elements.push(...elements);
   return next;

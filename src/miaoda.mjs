@@ -153,7 +153,7 @@ export async function publishWork({task,demo,scene,outputs=[],dynamic=false,brie
    if(!i)coverUrl=uploaded.fileUrl;
   }
  }
- const workType=dynamic?(scene?.mode==='plate'||scene?.mode==='plug-pair'?'WebGL 观察演示':'Three.js 交互演示'):'静态效果图';
+ const workType=dynamic?(scene?.mode==='html'?'HTML 二维动效':scene?.mode==='plate'||scene?.mode==='plug-pair'?'WebGL 观察演示':'Three.js 交互演示'):'静态效果图';
  const workTitle=cleanText(title||(dynamic&&scene?.title?scene.title:brief.slice(0,48))||'达尔肤可视化演示',120);
  const workSummary=cleanText(summary||(dynamic&&scene?[scene.before&&scene.after?scene.before+' → '+scene.after:'',scene.note].filter(Boolean).join('。'):brief),1800);
  const refs=Array.isArray(references)&&references.length?references:formatReferences(useDocs);

@@ -81,7 +81,7 @@ export function createTeam({appId,account=teamAccount,check=owner,report=()=>{},
       report('sender_rejected');
       return '无法确认发送身份，请使用公司飞书账号私聊机器人。';
     }
-    const greeting=/^(?:你好呀?|您好|嗨|哈喽|在吗|在不在|hi|hello)[\s!！?？。～~👋]*$/iu.test(text.trim());
+    const greeting=!meta.attachment&&/^(?:你好呀?|您好|嗨|哈喽|在吗|在不在|hi|hello)[\s!！?？。～~👋]*$/iu.test(text.trim());
     if(!greeting&&!/^\/(?:help|status|new|context|偏好|prefs)(?:\s|$)/u.test(text)){
       progress?.stage('已收到，正在核对飞书身份');
       progress?.begin();
@@ -118,12 +118,24 @@ export function createTeam({appId,account=teamAccount,check=owner,report=()=>{},
     }
     report(group?'group_topic':isOwner?'owner_request':'member_request');
     const handle=slot(id,meta);
+    let candidate;
+    who.observe=()=>{
+      const observation=meta.observe?.();
+      if(observation&&options.profiles&&!text.includes('偏好')){
+        candidate=observation.then(r=>options.profiles.suggest(who,r)).catch(()=>report('preference_proposal_failed'));
+      }
+    };
     who.planTask=meta.planTask;
     who.video=meta.video;
+    who.attachment=meta.attachment;
     who.gloss=meta.gloss;
     who.extras=[];
     who.register=steer=>steer?running.set(handle,{steer,extras:who.extras}):running.delete(handle);
-    try{return await sessions.get(key)(key,text,progress,deliverImage,who);}
+    try{
+      const answer=await sessions.get(key)(key,text,progress,deliverImage,who);
+      if(!answer||!candidate)return answer;
+      return answer+((await candidate)?.suffix||'');
+    }
     finally{running.delete(handle);}
   }
   const routeGroup=groups && groupRouter({...groups,appId,identify,report,store:options.store});

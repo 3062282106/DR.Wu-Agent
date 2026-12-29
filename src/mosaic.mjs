@@ -19,6 +19,7 @@ function clipped(poly,a,b){
 }
 export function mosaicGeometry(o,index){
  const [w,,d]=o.size,cols=o.columns??9,rows=o.rows??Math.min(18,Math.max(2,Math.round(cols*d/w)));
+ const tissue=o.finish==='tissue';
  const noise=o.irregularity??.86;
  const scale=Math.min(w/cols,d/rows);
  const yaw=(o.rotate?.[1]??0)*Math.PI/180,cos=Math.cos(yaw),sin=Math.sin(yaw);
@@ -28,7 +29,8 @@ export function mosaicGeometry(o,index){
   const a=(u*w*cos+v*d*sin+o.at[0])/scale,b=(-u*w*sin+v*d*cos+o.at[2])/scale;
   const shift=k=>noise*(.34*grain(.73*a+k,.66*b)+.091*grain(2*a,2*b+k)+.033*grain(5*a+k,5*b));
   const dx=shift(51),dz=shift(-23);
-  return [(dx*cos-dz*sin)*scale/w,(dx*sin+dz*cos)*scale/d,
+  const taper=tissue?Math.min(1,Math.max(0,(.5-Math.abs(u))*cols*3),Math.max(0,(.5-Math.abs(v))*rows*3)):1;
+  return [(dx*cos-dz*sin)*scale/w*taper,(dx*sin+dz*cos)*scale/d*taper,
     noise*(.28*grain(a+7,b)+.093*grain(4*a,4*b)+.041*grain(7*a,7*b))];
  }
  let seed=(index+31)*937;
@@ -50,7 +52,7 @@ export function mosaicGeometry(o,index){
    for(const t of [.028,.13,.25,.37,.5,.63,.75,.87,.972])edge.push([p[0]+t*(q[0]-p[0]),p[1]+t*(q[1]-p[1])]);
   }
   const {phase}=a;
-  const shade=.71+noise*.33*Math.cos(phase);
+  const shade=tissue?.92+noise*.11*Math.cos(phase):.71+noise*.33*Math.cos(phase);
   function point(x,z,rise,luma,top){
    const u=x/w,v=z/d;
    const [cx,cz,radius]=o.region??[0,0,1];
@@ -58,16 +60,18 @@ export function mosaicGeometry(o,index){
    const micro=noise*(.042*Math.sin(22*u+11*v+phase)+.019*Math.sin(69*u-45*v+phase)+.009*Math.cos(129*v+u*67));
    const [du,dv,dh]=reliefAt(u,v);
    const margin=Math.min((.5-Math.abs(u))*cols,(.5-Math.abs(v))*rows);
-   const edgeRoll=1-T.MathUtils.smoothstep(margin,0,.52);
+   const edgeRoll=(tissue?.19:1)*(1-T.MathUtils.smoothstep(margin,0,.52));
    for(const dst of [start,end]){
     const t=dst===end?falloff:0;
-    const k=1-T.MathUtils.lerp(gap,finish,t);
+    const spacing=T.MathUtils.lerp(gap,finish,t);
+    // Keep intentional changes in gap size, but join lower rings in compact tissues.
+    const k=tissue&&gap===finish&&spacing<.1?1-(rise<0?-.015:spacing*.34):1-spacing;
     const xx=(a.x+(x-a.x)*k)/w,zz=(a.z+(z-a.z)*k)/d;
     const y=T.MathUtils.lerp(fold,o.endBend??fold,t)*(1-4*xx*xx)
        +T.MathUtils.lerp(relief,o.endRipple??relief,t)*warp(xx,zz);
-    dst.push(xx+du,y+rise*.42+micro*top+dh-edgeRoll*(.36+.12*Math.abs(T.MathUtils.lerp(relief,o.endRipple??relief,t))),zz+dv);
+    dst.push(xx+du,y+rise*(tissue?.7:.42)+(micro*top+dh)*(tissue?.46:1)-edgeRoll*(.36+.12*Math.abs(T.MathUtils.lerp(relief,o.endRipple??relief,t))),zz+dv);
    }
-   const c=shade*luma*(1+micro*2.3)*(1-.78*edgeRoll);
+   const c=shade*(tissue?.48+.52*luma:luma)*(1+micro*(tissue?1:2.3))*(1-.78*edgeRoll);
    pigment.push(c,c*(.94+.05*top),c*(.9+.08*top));
    uv.push(u+.5,v+.5);
   }

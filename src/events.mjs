@@ -1,4 +1,6 @@
 import { createHash,randomUUID } from 'node:crypto';
+import {readPost} from './media.mjs';
+import {reaction} from './learning-signals.mjs';
 
 export function healthCard() {
   return {
@@ -48,13 +50,21 @@ export function replyParts(text,limit=14000){
   if(part)parts.push(part);
   return parts;
 }
-export function handlers({ saveTrace,menuReply,appId,reply, report, respond, progressFor,deliverImage,video,gloss,schedule,routeGroup,supplement,ratings }) {
+export function handlers({ saveTrace,menuReply,appId,reply, report, respond, progressFor,deliverImage,video,gloss,schedule,routeGroup,supplement,ratings,image }) {
   const seen = new Map(),actions=new Map();
   return {
     'im.message.receive_v1': async ({ message: m, sender, tenant_key, app_id }) => {
       const group=m?.chat_type==='group';
       if (sender?.sender_type !== 'user' || !m?.message_id ||
           (group?(!routeGroup || !m.mentions?.length):m.chat_type!=='p2p')) return;
+      let attachment;
+      if(image&&['post','image'].includes(m.message_type)){
+        try{
+          const {text,keys}=readPost(m.message_type,JSON.parse(m.content));
+          if(keys.length)attachment=()=>image(m.message_id,keys);
+          if(text||attachment)m={...m,message_type:'text',content:JSON.stringify({text:text||'请解读这张图片，说明能确认的内容和看不清的部分。'})};
+        }catch{return;}
+      }
       const unsupported=m.message_type!=='text';
       if(unsupported && !schedule) return;
       let text;
@@ -73,7 +83,7 @@ export function handlers({ saveTrace,menuReply,appId,reply, report, respond, pro
       // Acknowledge the inbound event promptly. Feishu also deduplicates via uuid.
       void traceRequest(group,saveTrace,async () => {
        try{
-        const meta={tenant:tenant_key,senderTenant:sender.tenant_key,appId:app_id};
+        const meta={...(attachment?{attachment}:{}),tenant:tenant_key,senderTenant:sender.tenant_key,appId:app_id};
         let route,earlyCard;
         const send=async(kind,msg_type,content)=>{
           const result=await retryReply(reply,{
@@ -94,6 +104,12 @@ export function handlers({ saveTrace,menuReply,appId,reply, report, respond, pro
           if(earlyCard) route.bind?.(earlyCard);
           if(route.key){meta.topic=route.key;text=route.text;}
         }
+        const scope=meta.topic||openId;
+        let observation;
+        if(ratings?.observe&&!ping&&!unsupported&&process.env.DW_LEARNING!=='off'&&(text==='/new'||reaction(text,'three',true))){
+          meta.observe=()=>observation??=ratings.observe({owner:openId,chatId:m.chat_id,scope,messageId:m.message_id,
+            parentId:m.parent_id,text,reset:text==='/new'}).catch(()=>{report('feedback_observation_failed')});
+        }
         let sequence=0;
         const receivedAt=now;
         const feedbackToken=card=>{
@@ -104,7 +120,8 @@ export function handlers({ saveTrace,menuReply,appId,reply, report, respond, pro
         const recordFeedback=async(token,{question=text,answer='',delivery={}})=>{
           if(!ratings||!token)return false;
           try{
-            await ratings.capture({
+            const observed=question===text?await observation:null;
+            await ratings.capture({scope,revisionOf:observed?.revision?observed.id:undefined,
               id:token.id,kind:token.kind,question,answer,chatId:m.chat_id,requesterId:openId,
               cardMessageId:delivery.messageId||'',card:delivery.card||null,
               meta:{...token.meta,cardId:delivery.cardId||'',threadId:m.thread_id||'',elapsedMs:Date.now()-receivedAt}
@@ -166,7 +183,6 @@ export function handlers({ saveTrace,menuReply,appId,reply, report, respond, pro
           }else return await finish({text:'请发送文字，或私聊上传 MP4、MOV、WebM 视频（100 MB、10 分钟以内）。'});
         }
         if(gloss)meta.gloss=scene=>gloss(send,scene);
-        const scope=meta.topic||openId;
         if(progress?.buttons)progress.actions=(labels,taskId)=>{
           progress.buttons(labels.map(label=>{
             const token=randomUUID();
@@ -199,7 +215,7 @@ export function handlers({ saveTrace,menuReply,appId,reply, report, respond, pro
                   const routeCheck=await routeGroup({...m,parent_id:m.message_id,content:JSON.stringify({text:'任务状态'})},openId,meta);
                   if(routeCheck?.key!==scope){await settle('原话题已失效，请在原话题重新提出试拍需求。');return;}
                 }
-                const answer=await respond(openId,cmd,live,undefined,{...meta,planTask:label==='生成试拍方案'?taskId:undefined,video:undefined,gloss:undefined});
+                const answer=await respond(openId,cmd,live,undefined,{...meta,attachment:undefined,observe:undefined,planTask:label==='生成试拍方案'?taskId:undefined,video:undefined,gloss:undefined});
                 const parts=replyParts(answer||'当前话题已失效。');
                 const embedded=feedbackToken(live)||(ratings?{id:ratings.id(),kind:label==='生成试拍方案'?'shoot_plan':'answer',meta:{}}:null);
                 const inline=embedded&&parts.length===1&&live?await settle(parts[0],embedded):false;

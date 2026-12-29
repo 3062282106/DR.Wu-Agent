@@ -3,6 +3,7 @@ import {mkdirSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {home} from './bridge.mjs';
+import {reaction} from './learning-signals.mjs';
 import {dpapi} from './sessions.mjs';
 import {feedbackReasonLabel,validFeedbackReason,withFeedbackState} from './feedback-card.mjs';
 
@@ -17,7 +18,7 @@ const clip=(value,max)=>{
   const text=String(value??'').replace(/\x00/g,'');
   return text.length>max?text.slice(0,max):text;
 };
-const kindPattern=/^(?:answer|research|topic|image|three|video|shoot_plan)$/;
+const kindPattern=/^(?:answer|research|topic|image|three|html|video|shoot_plan)$/;
 
 export function createAnswerFeedback({
   file=join(home,'feedback.sqlite'),crypt=dpapi,now=Date.now,report=()=>{},
@@ -46,6 +47,11 @@ export function createAnswerFeedback({
     CREATE INDEX IF NOT EXISTS feedback_vote_time ON answers(vote,updated_at);
     CREATE INDEX IF NOT EXISTS feedback_expiry ON answers(expires_at);
   `);
+  const cols=new Set(db.prepare('PRAGMA table_info(answers)').all().map(c=>c.name));
+  for(const column of ['scope_hash','natural','auto_reason','revision_of']){
+    if(!cols.has(column))db.exec('ALTER TABLE answers ADD COLUMN '+column+' TEXT');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS answer_scope_time ON answers(scope_hash,created_at); CREATE INDEX IF NOT EXISTS answer_revision ON answers(revision_of)');
   let chain=Promise.resolve(),closed=false;
   const serial=fn=>{
     const next=chain.catch(()=>{}).then(fn);
@@ -106,12 +112,15 @@ export function createAnswerFeedback({
       }
     };
     const sealed=await seal(snapshot);
+    const scope=sha(input.scope||owner);
+    const parent=input.revisionOf&&get(input.revisionOf);
+    const revised=parent&&parent.expires_at>timestamp&&parent.owner_hash===sha(owner)&&parent.chat_hash===sha(chatId)&&parent.scope_hash===scope;
     db.prepare(`INSERT INTO answers(
-      id,created_at,updated_at,expires_at,owner_hash,chat_hash,message_hash,kind,model,provider,snapshot
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(
+      id,created_at,updated_at,expires_at,owner_hash,chat_hash,message_hash,kind,model,provider,snapshot,scope_hash,revision_of
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       answerId,timestamp,timestamp,timestamp+feedbackRetention.pending,
       sha(owner),sha(chatId),input.cardMessageId?sha(input.cardMessageId):'',
-      kind,clip(input.model||model,80),clip(input.provider||provider,40),sealed
+      kind,clip(input.model||model,80),clip(input.provider||provider,40),sealed,scope,revised?parent.id:null
     );
     return {id:answerId,kind};
   }
@@ -185,6 +194,66 @@ export function createAnswerFeedback({
     return {status:'ok'};
   }
 
+  // Observations are separate from deliberate votes. Never infer another
+  // participant's intent or fall back to an unrelated answer after a quote.
+  async function observe({owner,chatId,scope,parentId,messageId,text,reset}){
+    if(!owner||!chatId||!scope||!messageId)return;
+    const hash=sha(scope),chat=sha(chatId);
+    if(reset){
+      db.prepare('UPDATE answers SET scope_hash=NULL WHERE scope_hash=? AND chat_hash=? AND owner_hash=?').run(hash,chat,sha(owner));
+      return;
+    }
+    const row=db.prepare('SELECT * FROM answers WHERE scope_hash=? AND chat_hash=? AND created_at>=? AND expires_at>?'+
+      (parentId?' AND message_hash=?':'')+' ORDER BY created_at DESC,rowid DESC LIMIT 1')
+      .get(hash,chat,now()-1800000,now(),...(parentId?[sha(parentId)]:[]));
+    if(!row||row.owner_hash!==sha(owner))return;
+    const hit=reaction(text,row.kind,row.vote==='down'&&now()-row.updated_at<=600000);
+    if(!hit)return;
+    const snapshot=await open(row),event=sha(messageId);
+    if(snapshot.notes.some(n=>n.event===event))return;
+    if(snapshot.notes.length<5)snapshot.notes.push({event,at:new Date(now()).toISOString(),text:clip(text,360),source:'reply',signal:hit.polarity});
+    else return;
+    const sealed=await seal(snapshot);
+    const expiry=extend(row,hit.polarity==='up'?feedbackRetention.helpful:feedbackRetention.improve);
+    db.prepare('UPDATE answers SET snapshot=?,note_count=?,natural=?,auto_reason=?,updated_at=?,expires_at=? WHERE id=?')
+      .run(sealed,snapshot.notes.length,hit.polarity,hit.reason,now(),expiry,row.id);
+    report('feedback_observed');
+    return {id:row.id,...hit};
+  }
+  async function undo({id,operator}){
+    const row=get(id);
+    if(!row||row.expires_at<=now()||row.owner_hash!==sha(operator||''))return false;
+    const snapshot=await open(row);
+    snapshot.notes=snapshot.notes.filter(n=>n.source!=='reply');
+    const sealed=await seal(snapshot);
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const expiry=row.vote?row.expires_at:row.created_at+feedbackRetention.pending;
+      db.prepare('UPDATE answers SET snapshot=?,note_count=?,natural=NULL,auto_reason=NULL,expires_at=? WHERE id=?').run(sealed,snapshot.notes.length,expiry,id);
+      db.prepare('UPDATE answers SET revision_of=NULL WHERE revision_of=?').run(id);
+      db.exec('COMMIT');
+    }catch(e){db.exec('ROLLBACK');throw e}
+    return true;
+  }
+  function overview(){
+    const rows=db.prepare('SELECT id,created_at,kind,vote,reason,natural,auto_reason,revision_of FROM answers WHERE expires_at>? AND created_at>=? ORDER BY created_at DESC').all(now(),now()-feedbackRetention.pending);
+    const groups={},days={},counts={up:0,down:0},edits={total:0,up:0,down:0,pending:0};
+    const signals=[],helpful=[];
+    for(const r of rows){
+      const outcome=r.vote||r.natural;
+      const date=new Date(r.created_at+28800000).toISOString().slice(0,10);
+      const day=days[date]??={date,sent:0,votes:0,up:0,down:0};
+      day.sent++;if(r.vote){day.votes++;day[r.vote]++;}
+      if(!r.vote&&r.natural)counts[r.natural]++;
+      if(r.revision_of){edits.total++;edits[outcome||'pending']++;}
+      if(outcome==='down'){
+        const code=r.reason||(r.natural==='down'&&r.auto_reason)||'unspecified';
+        const group=groups[r.kind+'-'+code]??={kind:r.kind,code,n:0};group.n++;
+        signals.push({id:r.id,kind:r.kind,code,source:r.vote?'按钮':'对话'});
+      }else if(outcome==='up')helpful.push({id:r.id,kind:r.kind,source:r.vote?'按钮':'对话'});
+    }
+    return {counts,edits,byDay:Object.values(days),groups:Object.values(groups).sort((a,b)=>b.n-a.n),signals:signals.slice(0,12),helpful:helpful.slice(0,12)};
+  }
   function aggregate(){
     const rows=db.prepare('SELECT kind,vote,reason,count(*) AS n FROM answers WHERE expires_at>? AND created_at>=? GROUP BY kind,vote,reason').all(now(),now()-feedbackRetention.pending);
     const out={total:0,rated:0,up:0,down:0,byKind:{},reasons:[],unclassified:0};
@@ -216,6 +285,8 @@ export function createAnswerFeedback({
     if(!row||row.expires_at<=now())return {status:'expired'};
     if(!input.admin&&row.owner_hash!==sha(input.operator||''))return {status:'forbidden'};
     return {status:'ok',record:{id:row.id,kind:row.kind,vote:row.vote,reason:row.reason,
+      natural:row.natural,autoReason:row.auto_reason,revisionOf:row.revision_of,
+      revisions:db.prepare('SELECT id,kind,vote,natural FROM answers WHERE revision_of=? AND expires_at>? ORDER BY created_at DESC LIMIT 5').all(row.id,now()),
       model:row.model,provider:row.provider,createdAt:row.created_at,updatedAt:row.updated_at},snapshot:await open(row)};
   }
 
@@ -226,7 +297,17 @@ export function createAnswerFeedback({
     rate:input=>serial(()=>rate(input)),
     chooseReason:input=>serial(()=>chooseReason(input)),
     note:input=>serial(()=>addNote(input)),
-    summary:()=>serial(async()=>({...aggregate(),recent:await recentBadcases(5)})),
+    observe:input=>serial(()=>observe(input)),
+    undo:input=>serial(()=>undo(input)),
+    visualCases:()=>serial(async()=>{
+      const rows=db.prepare("SELECT * FROM answers WHERE kind IN ('three','image','html') AND expires_at>? AND (vote IS NOT NULL OR natural IS NOT NULL) ORDER BY updated_at DESC LIMIT 10").all(now());
+      return Promise.all(rows.map(async r=>({
+        id:r.id,kind:r.kind,vote:r.vote||r.natural,manual:!!r.vote,reason:r.reason||r.auto_reason,
+        design:(await open(r).catch(()=>null))?.meta?.design
+      })));
+    }),
+    mine:operator=>serial(()=>db.prepare('SELECT id,kind,vote,natural,created_at FROM answers WHERE owner_hash=? AND expires_at>? AND (vote IS NOT NULL OR natural IS NOT NULL) ORDER BY updated_at DESC LIMIT 10').all(sha(operator),now())),
+    summary:()=>serial(async()=>({...aggregate(),recent:await recentBadcases(5),overview:overview()})),
     detail:input=>serial(()=>detail(input)),
     close(){
       if(closed)return;

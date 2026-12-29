@@ -1,0 +1,122 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'"><title>DR.WU 科学图解</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef1f4;color:#172e40;font:15px system-ui,"Microsoft YaHei",sans-serif;display:grid;min-height:100dvh;place-items:center}
+main{width:min(100%,1320px,max(760px,calc(184vh - 452px)));padding:clamp(12px,2vw,30px);background:white}
+header,footer,nav{display:flex;align-items:center;gap:14px}header{justify-content:space-between}h1{font-size:clamp(18px,2vw,28px);margin:0}small{font-weight:700;letter-spacing:2px;color:#627789}
+canvas{width:100%;display:block;margin:10px 0}nav{border-top:1px solid #dae3e8;padding-top:13px}button{border:0;color:white;background:#123749;border-radius:6px;padding:9px 16px;cursor:pointer;white-space:nowrap}input{flex:1;min-width:0;accent-color:#097777;cursor:pointer}output{font-variant-numeric:tabular-nums}footer{margin-top:12px;justify-content:space-between;flex-wrap:wrap;color:#647587;font-size:13px}b{font-size:16px;color:#08675f} @media(max-width:650px){small{display:none}nav{gap:6px}output{font-size:12px}}
+.ticks{display:flex;gap:5px;padding:4px 0 12px;overflow:auto}.ticks:empty{display:none}.ticks button{background:#eef3f6;color:#506579;flex:auto;border-radius:3px;font:600 14px system-ui;padding:7px 10px;border-bottom:3px solid transparent}.ticks button.active{background:#e1f4f1;color:#056458;border-color:#07887d}
+</style><main><header><h1></h1><small>DR.WU　/　SCIENCE</small></header><canvas width="2400" height="1240" aria-label="二维科学动效"></canvas>
+<div class="ticks"></div><nav><button id="play">暂停</button><input type="range" min="0" max="10000" value="0" aria-label="时间轴"><output></output><button id="reset">重播</button></nav><footer><b></b><span></span></footer></main>
+<script>
+const data=/*DATA*/;
+const $=q=>document.querySelector(q),g=$('canvas').getContext('2d'),range=$('input'),play=$('#play');
+$('h1').textContent=document.title=data.title;$('span').textContent=data.note;
+const paths=new Map();
+const surfaceCache=new WeakMap();
+function texture(layer){
+ if(surfaceCache.has(layer))return surfaceCache.get(layer);
+ let seed=layer.seed|0;
+ const rand=()=>((seed=Math.imul(1664525,seed)+1013904223|0)>>>0)/4294967296;
+ const grids=[6,17,57,143].map(n=>Array.from({length:n+2},rand));
+ const profile=Array.from({length:241},(_,i)=>grids.reduce((acc,grid,k)=>{
+  const x=i/240*(grid.length-2),n=Math.floor(x),f=x-n;
+  return acc+[.51,.27,.15,.07][k]*(grid[n]+(grid[n+1]-grid[n])*f*f*(3-2*f));
+ },0));
+ const min=Math.min(...profile),span=Math.max(.001,Math.max(...profile)-min);
+ const result={profile:profile.map(v=>(v-min)/span),dots:Array.from({length:layer.type==='particles'?800:0},()=>[rand(),rand(),.35+.65*rand()])};
+ surfaceCache.set(layer,result);return result;
+}
+function scientific(layer,a){
+ const {w,h,depth=0,roughness=.16,cycles=4,phase=0,amplitude=10}=a;
+ if(a.type==='particles'){
+  const {dots}=texture(layer);
+  g.fillStyle=a.fill==='none'?'#90afbf':a.fill;
+  g.beginPath();
+  for(let i=0;i<Math.min(800,a.amount??120);i++){
+   const [x,y,s]=dots[i],r=Math.abs((a.r??2)*s);
+   g.moveTo(x*w+r,y*h);g.arc(x*w,y*h,r,0,Math.PI*2);
+  }
+  g.fill();return;
+ }
+ if(a.type==='wave'){
+  g.beginPath();
+  for(let i=0;i<=240;i++){const u=i/240;g.lineTo(w*u,amplitude*Math.sin(2*Math.PI*u*cycles+phase))}
+  if(a.stroke!=='none'){g.strokeStyle=a.stroke;g.lineWidth=a.width||1;g.stroke()}
+  if(a.fill!=='none'&&h){g.lineTo(w,h);g.lineTo(0,h);g.closePath();g.fillStyle=a.fill;g.fill()}
+  return;
+ }
+ if(!(depth>0))return;
+ const {profile}=texture(layer),d=Math.min(1,depth)*h,palette=a.palette;
+ const edge=(i,f)=>d*f*(1-Math.max(0,Math.min(.9,roughness))*profile[i]*(.6+.4*f));
+ const gradient=g.createLinearGradient(0,0,0,d);
+ palette.forEach((c,i)=>gradient.addColorStop(i/(palette.length-1),c));
+ g.beginPath();g.moveTo(0,0);g.lineTo(w,0);
+ for(let i=240;i>=0;i--)g.lineTo(w*i/240,edge(i,1));
+ g.closePath();g.fillStyle=gradient;g.fill();g.clip();
+ if(a.contours){
+  g.strokeStyle=a.stroke==='none'?'#ffffff77':a.stroke;g.lineWidth=a.width||1;
+  for(let j=1;j<=5;j++){
+   g.beginPath();
+   for(let i=0;i<=240;i++)g.lineTo(w*i/240,edge(i,j/5));
+   g.stroke();
+  }
+ }
+}
+const ref=new Image();
+function interp(pts,t,smooth){
+ for(let i=1;i<pts.length;i++){
+  const [a,x]=pts[i-1],[b,y]=pts[i];
+  if(t<b){const f=(t-a)/(b-a);return x+(y-x)*(smooth?f*f*(3-2*f):f)}
+ }
+ return pts.at(-1)[1];
+}
+function draw(layers,t){
+ for(const layer of layers){
+  const a={...layer};
+  for(const k in a.tracks)a[k]=interp(a.tracks[k],t,a.smooth);
+  if(a.opacity<=0)continue;
+  for(let i=0;i<a.count;i++){
+   g.save();g.translate((a.x||0)+i*a.dx,(a.y||0)+i*a.dy);g.rotate((a.rotate||0)*Math.PI/180);g.scale(a.scale??1,a.scale??1);
+   g.globalAlpha*=Math.min(1,a.opacity??1);
+   if(a.type==='group')draw(a.children,t);
+   else if(['field','particles','wave'].includes(a.type))scientific(layer,a);
+   else if(a.type==='image'&&ref.naturalWidth){
+    const s=Math.min(a.w/ref.naturalWidth,a.h/ref.naturalHeight),w=ref.naturalWidth*s,h=ref.naturalHeight*s;
+    g.drawImage(ref,(a.w-w)/2,(a.h-h)/2,w,h);
+   }
+   else if(a.type==='text'){
+    g.fillStyle=a.fill;g.font=a.weight+' '+(a.size||22)+'px system-ui, Microsoft YaHei, sans-serif';g.textBaseline='middle';g.textAlign=a.align;g.fillText(a.text,0,0);
+   }else{
+    let p=new Path2D();
+    if(a.type==='path'){if(!paths.has(a.d))paths.set(a.d,new Path2D(a.d));p=paths.get(a.d)}
+    if(a.type==='rect')p.roundRect(0,0,a.w||0,a.h||0,Math.max(0,a.r||0));
+    if(a.type==='circle')p.arc(0,0,Math.max(0,a.r||0),0,Math.PI*2);
+    if(a.type==='ellipse')p.ellipse(0,0,Math.abs(a.rx||0),Math.abs(a.ry||0),0,0,Math.PI*2);
+    if(a.fill!=='none'){g.fillStyle=a.fill;g.fill(p)}
+    if(a.stroke!=='none'){g.strokeStyle=a.stroke;g.lineWidth=a.width||1;g.stroke(p)}
+   }
+   g.restore();
+  }
+ }
+}
+let start=null,raf,t=0;
+const ticks=data.cues.length>1?data.cues.filter(c=>c.label).map(c=>{
+ const btn=document.createElement('button');btn.textContent=c.label;btn.title=c.text;
+ btn.onclick=()=>{t=c.at;pause();paint()};$('.ticks').appendChild(btn);return {c,btn};
+}):[];
+let last;
+function paint(){
+ const current=ticks.filter(({c})=>c.at<=t).at(-1);
+ if(current!==last){last?.btn.classList.remove('active');current?.btn.classList.add('active');last=current}
+ g.setTransform(2,0,0,2,0,0);g.fillStyle=data.background;g.fillRect(0,0,1200,620);draw(data.layers,t);
+ $('b').textContent=data.cues.filter(c=>c.at<=t).at(-1)?.text||(t===1?data.after:data.before);
+ $('output').textContent=(data.seconds*t).toFixed(1)+' / '+data.seconds+' s';range.value=Math.round(t*10000);
+}
+function pause(){cancelAnimationFrame(raf);start=null;play.textContent=t===1?'重播':'播放'}
+function frame(now){t=Math.min(1,Math.max(0,(now-start)/(1000*data.seconds)));paint();if(t<1)raf=requestAnimationFrame(frame);else pause()}
+function run(){pause();if(t>=1)t=0;start=performance.now()-t*1000*data.seconds;play.textContent='暂停';raf=requestAnimationFrame(frame)}
+play.onclick=()=>start===null?run():pause();$('#reset').onclick=()=>{t=0;run()};
+range.oninput=()=>{t=range.value/10000;pause();paint()};
+document.onkeydown=e=>{if(e.code==='Space'&&e.target.tagName!=='BUTTON'){e.preventDefault();play.click()}};
+if(data.reference){ref.onload=()=>{paint();run()};ref.src=data.reference}else{paint();run()}
+</script></html>

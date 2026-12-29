@@ -429,8 +429,8 @@ export function createResearch({books,sources=catalog,read=fetchDoc,progress,ver
       }));
   }
   if(visual)tools.push(tool('visual_demo','正在为已选方向选择表现形式',
-    '需求宽泛时先用文字给方向并等用户明确确认，确认前不调用。已有明确制作请求且方案清楚，或用户确认了本话题待生成方案时，提交一个待执行的演示。单纯讨论、确认选题但不制作、问依据时不调用。按用户指定形式，否则根据观察目标选 image 静态图或 three 交互。brief 必须独立描述主体、画面与变化。需要科学形态或成像参考时，可传 referenceQuery（精准中英文短词或本轮已查的配图编号 [P1]），生成端读一张缩略图。按需求自主选择本地或外部，需外部参考可用 pubmed_search 和 article_figures，传 pictures 中的 [P1F1]，勿编造。仅当明确选自上次灵感库清单时传 libraryIndex，从1开始。一次仅一个。',
-    schema({format:Type.String({enum:['image','three']}),brief:Type.String({minLength:2,maxLength:1000}),libraryIndex:Type.Optional(Type.Integer({minimum:1,maximum:8})),...(books&&question&&!/^\/(文献|搜索)/.test(question)?{referenceQuery:Type.Optional(Type.String({minLength:1,maxLength:80}))}:{})}),
+    '需求宽泛时先用文字给方向并等用户明确确认，确认前不调用。已有明确制作请求且方案清楚，或用户确认了本话题待生成方案时，提交一个待执行的演示。单纯讨论、确认选题但不制作、问依据时不调用。按用户指定形式，否则根据观察目标自主选 image 静态图、three 三维交互或 html 纯 HTML 二维动效。brief 必须独立描述主体、画面与变化。需要科学形态或成像参考时，可传 referenceQuery（精准中英文短词或本轮已查的配图编号 [P1]），生成端读一张缩略图。按需求自主选择本地或外部，需外部参考可用 pubmed_search 和 article_figures，传 pictures 中的 [P1F1]，勿编造。仅当明确选自上次灵感库清单时传 libraryIndex，从1开始。一次仅一个。',
+    schema({format:Type.String({enum:['image','three','html']}),brief:Type.String({minLength:2,maxLength:1000}),libraryIndex:Type.Optional(Type.Integer({minimum:1,maximum:8})),...(books&&question&&!/^\/(文献|搜索)/.test(question)?{referenceQuery:Type.Optional(Type.String({minLength:1,maxLength:80}))}:{})}),
     async params=>visual(params)));
   if(question && !/^\/文献/.test(question))tools.push(tool('web_search','正在搜索公开网页',
     '查学术机构、标准、指南、学术会议与设备原始资料。query 仅取当轮用户明示的公开关键词，用空格分隔。禁止带入内部信息、个人信息、历史、URL 或文档，限一次。',

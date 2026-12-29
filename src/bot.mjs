@@ -17,8 +17,9 @@ import { cleanDrafts,sendImage } from './imagegen.mjs';
 import { createProgress } from './stream-card.mjs';
 import { createAnswerFeedback } from './feedback.mjs';
 
+import {createProfiles} from './profiles.mjs';
 const home = join(process.env.LOCALAPPDATA, 'DWScienceBot');
-let ratings;
+let ratings,profiles;
 const state = { pid: process.pid, connection: 'connecting', provider, model, thinking, access:'team-p2p+internal-group-at',concurrency,events: {} };
 function save() {
   const tmp=join(home,'status.tmp');
@@ -38,6 +39,7 @@ function mark(value) {
 let ws;
 function stop(reason, code) {
   mark(reason);
+  try{profiles?.close();}catch{}
   try{ratings?.close();}catch{}
   ws?.close({ force: true });
   process.exit(code);
@@ -60,9 +62,12 @@ import {openBooks,bookConfig} from './books.mjs';
 import {workflow} from './workflow.mjs';
 import {review} from './review.mjs';
 import {publishWork} from './miaoda.mjs';
-import {sampleVideo,sendGloss} from './media.mjs';
+import {sampleVideo,sendGloss,messageImage} from './media.mjs';
 const client = new Lark.Client(options);
 try{ratings=createAnswerFeedback({model,provider,report});}catch{report('feedback_unavailable');}
+if(process.env.DW_LEARNING!=='off'){
+ try{profiles=createProfiles();profiles.sweep().catch(()=>report('profile_sweep_failed'))}catch{report('profiles_unavailable')}
+}
 const flow=workflow(undefined,undefined,{publish:publishWork,report});
 flow.queue.start();
 let books;
@@ -70,7 +75,7 @@ try{
   const config=bookConfig();
   if(config)books=openBooks(config);
 }catch{report('books_unavailable')}
-const team=createTeam({planCommands:true,books,flow,appId,review,publish:publishWork,report,refresh:refreshDigest,feedback,ratings,contextWindow:state.contextWindow,store:conversationStore({report}),brain:sharedMemory({report}),groups:{
+const team=createTeam({planCommands:true,books,flow,profiles,appId,review,publish:publishWork,report,refresh:refreshDigest,feedback,ratings,contextWindow:state.contextWindow,store:conversationStore({report}),brain:sharedMemory({report}),groups:{
     async getChat(chat_id){
       const result=await client.im.chat.get({path:{chat_id}});
       if(result.code===0) return result.data;
@@ -86,6 +91,7 @@ const dispatcher = new Lark.EventDispatcher({ logger }).register(handlers({
   },
   appId,menuReply:params=>client.im.message.create(params),
   ratings,
+  image:(id,keys)=>messageImage(client,id,keys),
   video:(id,key)=>sampleVideo(client,id,key),
   gloss:(send,scene)=>sendGloss(client,send,scene),
   deliverImage:(buffer,send)=>sendImage(client,buffer,send),

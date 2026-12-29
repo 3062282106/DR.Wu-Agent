@@ -12,7 +12,7 @@ h1{font-size:clamp(21px,2.2vw,31px);line-height:1.3;letter-spacing:-.025em;margi
 p{color:var(--muted);margin:0 0 16px;text-wrap:pretty}
 section{border-radius:15px;overflow:hidden;background:white;box-shadow:0 2px 4px #22232d08,0 8px 28px #22232d06;outline:1px solid #19172412}
 #viewport{position:relative;isolation:isolate;background:#e7e7ea}
-canvas{display:block;width:100%;height:clamp(270px,55vh,640px);touch-action:none;cursor:grab}
+canvas{display:block;width:100%;height:clamp(250px,49vh,640px);touch-action:none;cursor:grab}
 canvas:active{cursor:grabbing}
 #panels:not(:empty){background:#25262d;color:#fff;gap:0}
 #panels span{flex:1;text-align:center;font-size:13px;padding:9px 3px}
@@ -23,6 +23,16 @@ canvas:active{cursor:grabbing}
 #tags span:after{height:var(--stem);border-left:1px solid #ffffffcb;filter:drop-shadow(0 0 1px #28242b)}
 #tags span:before{margin:calc(var(--stem) - 3px) 0 0 -3px;border:1px solid #54434e88;background:#fff;width:5px;height:5px;border-radius:50%}
 #profile{background:#22242c;color:#dddde4;padding:8px 3%;font-size:12px}
+#tags span{background:#fffffff2;color:#303f49;box-shadow:0 1px 4px #25374f16;border:1px solid #24304a20;border-radius:3px;transform:translateY(-50%);padding:4px 7px;max-width:26%;overflow:visible}
+#tags span:before{display:none}
+#tags span:after{left:var(--from);top:50%;width:var(--length);height:1px;transform-origin:0 0;transform:rotate(var(--angle));background:#30475788;filter:none;border:0}
+#tags.night span:after{background:#ffffffb8}
+#tags span{white-space:normal;line-height:1.25;overflow-wrap:anywhere}
+#panels.pair{background:#f1f4f6;color:#25384a;font-weight:600}
+.controls,.tools{flex-wrap:wrap}
+#steps{display:flex;flex-wrap:wrap;gap:6px;padding:0 20px}
+#steps:empty{display:none}#steps button{flex:auto;background:#f4f6f8;border:none;border-radius:3px}
+#steps .active{color:#135972;background:#deeff5}
 svg{display:block;width:100%;height:auto;max-height:74px}
 #cue{display:block;line-height:1.5;font-weight:500;text-wrap:pretty}
 .controls{padding:14px 20px 8px}
@@ -57,8 +67,8 @@ export function scenePage(data,bundle){
 <main><header><b>DR.WU</b><small>SCIENCE LAB　 /　 3D</small></header><h1></h1><p></p>
 <section><div id="panels"></div><div id="viewport"><canvas aria-label="三维观察区"></canvas><div id="tags"></div></div>
 <div id="profile" hidden>剖面 · 相对高度<svg viewBox="0 0 600 54" preserveAspectRatio="none"><path d="M0 27H600" stroke="#606371" stroke-dasharray="3 5"/><polyline id="initial" stroke="#c6c7ce" stroke-dasharray="4 4" fill="none"/><polyline id="current" fill="none" stroke="#ffcf98" stroke-width="2"/></svg></div>
-<div class="controls"><output id="cue"></output><div class="tools"><button id="compare">按住看起点</button><button id="macro" hidden>微距</button><button id="labels" hidden>隐藏标注</button><button id="reset">复位</button></div></div>
-<nav><button id="play">暂停</button><div class="scrub"><span id="a"></span><input aria-label="过程" type="range" min="0" max="1000" value="0"><span id="b"></span></div></nav>
+<div class="controls"><output id="cue"></output><div class="tools"><button id="signal" hidden>隐藏信号</button><button id="compare">按住看起点</button><button id="macro" hidden>微距</button><button id="labels" hidden>隐藏标注</button><button id="reset">复位</button></div></div>
+<div id="steps"></div><nav><button id="play">暂停</button><div class="scrub"><span id="a"></span><input aria-label="过程" type="range" min="0" max="1000" value="0"><span id="b"></span></div></nav>
 </section><footer><span>拖动旋转　·　滚轮缩放</span><span>机制与观察示意　/　无产品测量数据</span></footer></main>
 <script type="application/json" id="data">`+JSON.stringify(data).replaceAll('<','\\u003c')+`</script><script>`+bundle.replace(/<\/script/gi,'<\\/script')+`</script></html>`);
 }

@@ -16,7 +16,7 @@ export function background(dark){
 // contact shading apply throughout playback. Comparative measurements bypass it.
 export function macroLens(renderer,scene,camera,fibrous,reflectance=false){
  const post=new T.Scene(),ortho=new T.OrthographicCamera(-1,1,1,-1,0,1);
- const rt=new T.WebGLRenderTarget(1,1,{samples:Math.min(4,renderer.capabilities.maxSamples),
+ const rt=new T.WebGLRenderTarget(1,1,{samples:Math.min(scene.children.length>28?2:4,renderer.capabilities.maxSamples),
   depthTexture:new T.DepthTexture(1,1),colorSpace:T.SRGBColorSpace});
  const uniforms={beauty:{value:rt.texture},depth:{value:rt.depthTexture},pixel:{value:new T.Vector2()},focal:{value:25},
   span:{value:1},rangeZ:{value:camera.far-camera.near},nearZ:{value:camera.near},aperture:{value:fibrous?1:.18}};

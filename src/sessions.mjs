@@ -29,7 +29,10 @@ export function dpapi(value,decrypt){
         resolve(Buffer.from(out.trim(),'base64'));
       });
     child.stdin.on('error',()=>{});
-    child.stdin.end(value.toString('base64'));
+    // node:sqlite returns BLOBs as Uint8Array. Its toString() emits decimal
+    // bytes even when passed 'base64', so normalise the view before encoding.
+    const bytes=Buffer.isBuffer(value)?value:Buffer.from(value.buffer,value.byteOffset,value.byteLength);
+    child.stdin.end(bytes.toString('base64'));
   });
 }
 export function conversationStore({dir=join(home,'conversations'),now=Date.now,crypt=dpapi,report=()=>{}}={}){
